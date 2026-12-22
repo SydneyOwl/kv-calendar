@@ -1,0 +1,14 @@
+# For offline Local mode, an empty readable file works. Keep filled-in configs out of version control.
+
+# Remote calendar. Set url to the HTTPS base URL. The app appends /api/display/v1/calendar and its query parameters.
+# If the server requires authentication, enter the raw client key without the Bearer prefix.
+# For compatible servers that allow anonymous access, leave client_key blank or omit it. The app omits the Authorization header.
+# ca_file is optional and points to a CA certificate file for the calendar server.
+url=
+client_key=
+ca_file=
+
+# Local weather. Set location to decimal degrees in longitude,latitude order, for example location=116.41,39.92.
+api_host=
+api_key=
+location=

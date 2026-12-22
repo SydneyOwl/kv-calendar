@@ -1,0 +1,155 @@
+name: Release Kindle Voyage Calendar
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  public-build:
+    if: github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - &version
+        name: Validate the firmware tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+            echo '::error::Use vMAJOR.MINOR.PATCH.'
+            exit 1
+          fi
+
+      - &checkout
+        name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - &zig
+        name: Install Zig
+        env:
+          ZIG_VERSION: '0.15.2'
+          ZIG_SHA256: 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239
+        run: |
+          distribution="zig-x86_64-linux-$ZIG_VERSION"
+          archive="$RUNNER_TEMP/$distribution.tar.xz"
+          curl --fail --silent --show-error --location --retry 3 --max-time 600 \
+            --output "$archive" "https://ziglang.org/download/$ZIG_VERSION/$distribution.tar.xz"
+          printf '%s  %s\n' "$ZIG_SHA256" "$archive" | sha256sum --check
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          printf '%s\n' "$RUNNER_TEMP/$distribution" >> "$GITHUB_PATH"
+
+      - name: Build without the OTA module
+        env:
+          OTA_SIGNATURES: &ota-signatures |-
+            OWLKVOYAGE-OTA-V1
+            api/v1/projects/
+            --check-ota-worker
+            --download-ota-worker
+            --trial-worker
+            ota_enabled
+            update_client_key
+        run: |
+          zig build -Dota=false --prefix "$RUNNER_TEMP/public" --summary all "-Dota_tag=$GITHUB_REF_NAME"
+          if LC_ALL=C grep -aFq -e "$OTA_SIGNATURES" "$RUNNER_TEMP/public/bin/kv-app"; then
+            echo '::error::Refusing to upload an OTA build.'
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+
+      - name: Pass only the public executable to the release job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-firmware
+          path: ${{ runner.temp }}/public/bin/kv-app
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  public-release:
+    needs: public-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - &check-tag
+        name: Check that the tag still points to the original commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$GITHUB_REF_NAME" --jq .sha)
+          test "$current" = "$GITHUB_SHA"
+
+      # No checkout or execution of repository code in the write-enabled job.
+      - name: Publish the public firmware and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OTA_SIGNATURES: *ota-signatures
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name public-firmware
+          test -s kv-app
+          if LC_ALL=C grep -aFq -e "$OTA_SIGNATURES" kv-app; then
+            echo '::error::Refusing to publish an OTA build.'
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+          sha256sum kv-app > kv-app.sha256
+          gh release create "$GITHUB_REF_NAME" kv-app kv-app.sha256 --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Kindle Voyage firmware built without the experimental OTA module. [MIT License]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_REF_NAME/LICENSE)"
+
+  private-ota:
+    if: github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    environment: private-ota
+    steps:
+      - *version
+      - *checkout
+      - *zig
+
+      - name: Set up Node.js for Release Dispatcher
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Build for the private update service
+        env:
+          KINDLE_UPDATE_PUBLIC_KEY: ${{ secrets.KINDLE_UPDATE_PUBLIC_KEY }}
+        run: |
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$KINDLE_UPDATE_PUBLIC_KEY" | base64 --decode > "$key"
+          test "$(wc -c < "$key")" -eq 32
+          test "$(base64 -w 0 "$key")" = "$KINDLE_UPDATE_PUBLIC_KEY"
+          unset KINDLE_UPDATE_PUBLIC_KEY
+          zig build -Dota=true --prefix "$RUNNER_TEMP/private" --summary all \
+            "-Dota_tag=$GITHUB_REF_NAME" "-Dota_public_key_file=$key"
+          grep -aFq 'OWLKVOYAGE-OTA-V1' "$RUNNER_TEMP/private/bin/kv-app"
+
+      - *check-tag
+
+      # Never upload this executable to GitHub Releases, artifacts or caches.
+      - name: Publish privately to Release Dispatcher
+        uses: SydneyOwl/release-dispatcher@70023679adfd19a388861a7c2dd626c20e13814b # v2
+        with:
+          origin: ${{ secrets.UPDATE_ORIGIN }}
+          project: ${{ secrets.KINDLE_UPDATE_PROJECT }}
+          upload_key: ${{ secrets.KINDLE_UPDATE_UPLOAD_KEY }}
+          tag: ${{ github.ref_name }}
+          artifact: ${{ runner.temp }}/private/bin/kv-app
