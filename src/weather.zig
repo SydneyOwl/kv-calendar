@@ -23,7 +23,6 @@ const Weather = extern struct {
     sunrise: c_int,
     sunset: c_int,
     icon: c_int,
-    location: [64]u8,
     condition: [64]u8,
     wind_dir: [32]u8,
     attribution: [512]u8,
@@ -310,9 +309,7 @@ export fn kv_weather_read(out: *Weather) bool {
     const options = cfg.weather orelse return false;
     const cache = readCache(allocator, options.identity()) catch return false;
     if (cache.current == null or cache.updated_at <= 0) return false;
-    var weather = cache.render(std.time.timestamp()) catch return false;
-    _ = std.fmt.bufPrintZ(&weather.location, "{d:.2}, {d:.2}", .{ options.longitude, options.latitude }) catch return false;
-    out.* = weather;
+    out.* = cache.render(std.time.timestamp()) catch return false;
     return true;
 }
 

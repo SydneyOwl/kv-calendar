@@ -11,7 +11,7 @@ struct kv_weather {
     int64_t updated_at, hourly_at, air_at, daily_at;
     int temp, feels, high, low, humidity, wind_speed, pop, aqi;
     int sunrise, sunset, icon;
-    char location[64], condition[64], wind_dir[32], attribution[512];
+    char condition[64], wind_dir[32], attribution[512];
     /* Optional labels from the selected index. Fall back to numeric aqi. */
     char aqi_display[32], aqi_category[64];
 };

@@ -446,20 +446,6 @@ void draw_local(struct surface *s, const struct kv_view *v)
     struct tm tm = display_time(v->now, p->utc_offset_minutes);
     bool weather = p->weather && v->weather_ready;
     bool data = has_weather(v);
-    const char *location = data ? v->weather->location : "Local time";
-    char title[112], zone[24];
-    zone_name(zone, sizeof(zone), p->utc_offset_minutes);
-    snprintf(title, sizeof(title), "%s%s%s", location, p->utc_offset_minutes == KV_ZONE_DEVICE ? "" : "   /   ",
-             p->utc_offset_minutes == KV_ZONE_DEVICE ? "" : zone);
-    if (data) {
-        weather_icon(s, WEATHER_LOCATION, (struct rect){MARGIN,40,40,40});
-    } else {
-        disk(s, 80, 60, 19, INK);
-        disk(s, 80, 60, 16, PAPER);
-        line(s, 80, 49, 80, 60, 3);
-        line(s, 80, 60, 87, 64, 3);
-    }
-    label(s, (struct rect){118, 0, 695, 120}, title, 34, INK, false, LEFT);
     battery(s, v, 60);
     clock_face(s, &tm, !data, p->h12);
     month_grid(s, &tm, data ? 832 : weather ? 749 : 622, p->sunday);
