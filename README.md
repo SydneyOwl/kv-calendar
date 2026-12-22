@@ -59,35 +59,35 @@ If `start` reports an unknown job, run `initctl reload-configuration` if your fi
 
 ### Keep the screen on for a dedicated calendar
 
-Use this option after the calendar starts reliably and while you still have USB SSH access. [disableServices.sh](deploy/scripts/disableServices.sh) waits 15 seconds, prevents the screensaver, stops the stock interface and several system services including `otaupd`, and sets PagePress pressure to Firm. It displays `/mnt/us/booting.png` if you supply one.
+Use this option after the calendar starts reliably and while you still have USB SSH access. [disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh) waits 15 seconds, prevents the screensaver, stops the stock interface and several system services including `otaupd`, and sets PagePress pressure to Firm. It displays `/mnt/us/booting.png` if you supply one.
 
 ```sh
-cp /mnt/us/kindle-calendar/deploy/scripts/disableServices.sh /mnt/us/disableServices.sh
-chmod +x /mnt/us/disableServices.sh
+cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
+chmod +x /mnt/us/disable-kindle-services.sh
 ```
 
-For the current boot only, run `/bin/sh /mnt/us/disableServices.sh`. To run it at boot, install [disable-service.conf](deploy/disable-service.conf). It runs the executable script at `/mnt/us/disableServices.sh` once after the Kindle's `cmd` job starts. `stop/waiting` after it finishes is normal.
+For the current boot only, run `/bin/sh /mnt/us/disable-kindle-services.sh`. To run it at boot, install [disable-kindle-services.conf](deploy/disable-kindle-services.conf). It runs the executable script at `/mnt/us/disable-kindle-services.sh` once after the Kindle's `cmd` job starts. `stop/waiting` after it finishes is normal.
 
 ```sh
-mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-service.conf /etc/upstart/disable-service.conf
+mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf /etc/upstart/disable-kindle-services.conf
 mntroot ro
 ```
 
-To return to the stock reading interface, move `disable-service.conf` and, if installed, `kindle-calendar.conf` out of `/etc/upstart/` while the root filesystem is writable. Restore read-only mode and restart the Kindle to restore the system services.
+To return to the stock reading interface, move `disable-kindle-services.conf` and, if installed, `kindle-calendar.conf` out of `/etc/upstart/` while the root filesystem is writable. Restore read-only mode and restart the Kindle to restore the system services.
 
 ### Reconnect Wi-Fi daily at 06:00
 
-Copy [restart_wifi.sh](deploy/scripts/restart_wifi.sh) to the path used by the [root crontab entry](deploy/crontab/root). The script briefly disconnects Wi-Fi and waits up to 30 seconds for it to reconnect. Use USB SSH if you run `/bin/sh /mnt/us/restart_wifi.sh` to try it immediately.
+Copy [restart-wifi.sh](deploy/scripts/restart-wifi.sh) to the path specified in [restart-wifi.cron](deploy/crontab/restart-wifi.cron). The script briefly disconnects Wi-Fi and waits up to 30 seconds for it to reconnect. Use USB SSH if you run `/bin/sh /mnt/us/restart-wifi.sh` to try it immediately.
 
 ```sh
-cp /mnt/us/kindle-calendar/deploy/scripts/restart_wifi.sh /mnt/us/restart_wifi.sh
+cp /mnt/us/kindle-calendar/deploy/scripts/restart-wifi.sh /mnt/us/restart-wifi.sh
 ps | grep '[c]rond'
 ```
 
 Check that `crond` is running and use the root crontab in its configured `-c` directory, commonly `/etc/crontab` on Kindle. If that is the directory in use, run `mntroot rw`, edit `/etc/crontab/root` (for example with `vi`), and add the following line once. Keep the other entries and run `mntroot ro` after saving. [BusyBox cron options](https://busybox.net/downloads/BusyBox.html#crond) · [Kindle crontab example](https://www.mobileread.com/forums/showthread.php?t=179201)
 
 ```cron
-0 6 * * * /bin/sh /mnt/us/restart_wifi.sh
+0 6 * * * /bin/sh /mnt/us/restart-wifi.sh
 ```
 
 Cron uses the Kindle's system time and needs the Kindle to be awake at 06:00. If the daemon has yet to reload the edited crontab, it will read it on the next normal restart. To disable the schedule, remove just the line you added.

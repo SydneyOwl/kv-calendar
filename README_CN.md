@@ -65,35 +65,35 @@ status kindle-calendar
 
 ### 让专用日历屏常亮
 
-确认日历能稳定启动，并保留可用的 USB SSH，再启用此项。[disableServices.sh](deploy/scripts/disableServices.sh) 会等待 15 秒、阻止屏保、停止原厂界面和包括 `otaupd` 在内的部分后台服务，并将 PagePress 力度设为 Firm。设备上有 `/mnt/us/booting.png` 时会显示这张图，可自行提供。
+确认日历能稳定启动，并保留可用的 USB SSH，再启用此项。[disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh) 会等待 15 秒、阻止屏保、停止原厂界面和包括 `otaupd` 在内的部分后台服务，并将 PagePress 力度设为 Firm。设备上有 `/mnt/us/booting.png` 时会显示这张图，可自行提供。
 
 ```sh
-cp /mnt/us/kindle-calendar/deploy/scripts/disableServices.sh /mnt/us/disableServices.sh
-chmod +x /mnt/us/disableServices.sh
+cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
+chmod +x /mnt/us/disable-kindle-services.sh
 ```
 
-只想在本次开机启用时，执行 `/bin/sh /mnt/us/disableServices.sh`。每次开机都要执行时，安装 [disable-service.conf](deploy/disable-service.conf)。该任务在 Kindle 的 `cmd` 服务启动后执行一次 `/mnt/us/disableServices.sh`，脚本执行完显示 `stop/waiting` 属正常。
+只想在本次开机启用时，执行 `/bin/sh /mnt/us/disable-kindle-services.sh`。每次开机都要执行时，安装 [disable-kindle-services.conf](deploy/disable-kindle-services.conf)。该任务在 Kindle 的 `cmd` 服务启动后执行一次 `/mnt/us/disable-kindle-services.sh`，脚本执行完显示 `stop/waiting` 属正常。
 
 ```sh
-mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-service.conf /etc/upstart/disable-service.conf
+mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf /etc/upstart/disable-kindle-services.conf
 mntroot ro
 ```
 
-要恢复原厂阅读界面，临时将系统分区挂载为可写，把 `disable-service.conf` 和已安装的 `kindle-calendar.conf` 移出 `/etc/upstart/`，恢复只读后重启 Kindle，让原厂服务随开机恢复。
+要恢复原厂阅读界面，临时将系统分区挂载为可写，把 `disable-kindle-services.conf` 和已安装的 `kindle-calendar.conf` 移出 `/etc/upstart/`，恢复只读后重启 Kindle，让原厂服务随开机恢复。
 
 ### 每天 06:00 重连 Wi-Fi
 
-把 [restart_wifi.sh](deploy/scripts/restart_wifi.sh) 复制到 [root 定时任务](deploy/crontab/root) 使用的路径。脚本会短暂断开 Wi-Fi，并等待最多 30 秒确认连回。如果要用 `/bin/sh /mnt/us/restart_wifi.sh` 立即试跑，请用 USB SSH，以免 Wi-Fi 断开时丢失会话。
+把 [restart-wifi.sh](deploy/scripts/restart-wifi.sh) 复制到 [restart-wifi.cron](deploy/crontab/restart-wifi.cron) 中指定的路径。脚本会短暂断开 Wi-Fi，并等待最多 30 秒确认连回。如果要用 `/bin/sh /mnt/us/restart-wifi.sh` 立即试跑，请用 USB SSH，以免 Wi-Fi 断开时丢失会话。
 
 ```sh
-cp /mnt/us/kindle-calendar/deploy/scripts/restart_wifi.sh /mnt/us/restart_wifi.sh
+cp /mnt/us/kindle-calendar/deploy/scripts/restart-wifi.sh /mnt/us/restart-wifi.sh
 ps | grep '[c]rond'
 ```
 
 确认 `crond` 在运行，并按进程的 `-c` 参数找到它使用的定时任务目录。Kindle 常见路径是 `/etc/crontab`。确认后执行 `mntroot rw`，用 `vi` 等编辑器打开 `/etc/crontab/root`，在文件末尾添加下面一行。保留原有条目，保存后执行 `mntroot ro`。[BusyBox cron 参数说明](https://busybox.net/downloads/BusyBox.html#crond) · [Kindle 定时任务示例](https://www.mobileread.com/forums/showthread.php?t=179201)
 
 ```cron
-0 6 * * * /bin/sh /mnt/us/restart_wifi.sh
+0 6 * * * /bin/sh /mnt/us/restart-wifi.sh
 ```
 
 定时任务按 Kindle 系统时间执行，设备需要在 06:00 处于唤醒状态。如果 `crond` 尚未重读修改后的定时表，下次正常重启会载入。要取消定时重连，删掉刚添加的这一行。
