@@ -59,7 +59,7 @@ If `start` reports an unknown job, run `initctl reload-configuration` if your fi
 
 ### Keep the screen on for a dedicated calendar
 
-Use this option after the calendar starts reliably and while you still have USB SSH access. [disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh) waits 15 seconds, prevents the screensaver, stops the stock interface and several system services including `otaupd`, and sets PagePress pressure to Firm. It displays `/mnt/us/booting.png` if you supply one.
+Use this option after the calendar starts reliably and while you still have USB SSH access. [disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh) waits 15 seconds, prevents the screensaver, stops the stock interface and several system services including `otaupd`, and enables PagePress.
 
 ```sh
 cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
@@ -72,6 +72,8 @@ For the current boot only, run `/bin/sh /mnt/us/disable-kindle-services.sh`. To 
 mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf /etc/upstart/disable-kindle-services.conf
 mntroot ro
 ```
+
+When updating an existing dedicated calendar setup, replace both Upstart job files and `/mnt/us/disable-kindle-services.sh` before rebooting.
 
 To return to the stock reading interface, move `disable-kindle-services.conf` and, if installed, `kindle-calendar.conf` out of `/etc/upstart/` while the root filesystem is writable. Restore read-only mode and restart the Kindle to restore the system services.
 
@@ -125,7 +127,11 @@ The app stores the main image in `calendar.png`, sensor images in `calendar.sens
 
 Partial refreshes and other waveforms can leave ghost images. Schedule a full refresh every 10 or 30 minutes or every 1, 2, 4, 12, or 24 hours. The default is one hour. Select **Off** to disable it. If the screen has refreshed during the interval, the app performs a full `GC16` refresh with a brief flash.
 
+The Kindle app draws its first frame with a full `GC16` refresh.
+
 Device shows Wi-Fi status. The Kindle manages connectivity.
+
+On Kindle, choose **Power off** or **Reboot** on the **Device** page, then confirm the action. Both controls are disabled while the app checks for or installs an update.
 
 The app reads `calendar.conf` without modifying it. It saves the source selection, preferences for each mode, and hardware settings in `prefs.dat`. It ignores the legacy `settings.conf` file and leaves it in place.
 

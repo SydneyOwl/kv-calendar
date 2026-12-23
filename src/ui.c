@@ -657,6 +657,26 @@ static void field(struct surface *s, int x, int y, const char *title, const char
     label(s, (struct rect){x,y+45,456,size + 17}, value(text), size, INK, true, LEFT);
 }
 
+static bool power_available(const struct kv_view *v)
+{
+#ifdef KV_OTA
+    if (v->ota_busy)
+        return false;
+#endif
+    return !v->power_busy;
+}
+
+static void power_confirmation(struct layout *l, const struct kv_view *v)
+{
+    bool reboot = v->power_prompt == KV_POWER_REBOOT;
+    heading(l->s, "Device power", v);
+    label(l->s, (struct rect){MARGIN,425,BODY_WIDTH,100},
+          reboot ? "Reboot Kindle?" : "Power off Kindle?", 55, INK, true, CENTER);
+    control(l, (struct rect){MARGIN,600,456,96}, KV_POWER_CANCEL, "Cancel", false, true);
+    control(l, (struct rect){552,600,460,96}, KV_POWER_CONFIRM,
+            reboot ? "Reboot" : "Power off", true, power_available(v));
+}
+
 static void device_page(struct layout *l, const struct kv_view *v)
 {
     struct surface *s = l->s;
@@ -693,27 +713,31 @@ static void device_page(struct layout *l, const struct kv_view *v)
         sync_control(l, v, y);
         y += 120;
     }
-    label(s, (struct rect){MARGIN,y,BODY_WIDTH,50}, v->message, 26, MUTED, false, LEFT);
+    label(s, (struct rect){MARGIN,y,BODY_WIDTH,42}, v->message, 26, MUTED, false, LEFT);
 #ifdef KV_OTA
-    if (!v->ota_enabled)
-        return;
-    y += 60;
-    if (s)
-        rule(s, y, INK);
-    bool enabled = v->ota_ready && !v->syncing && !v->ota_busy;
-    label(s, (struct rect){MARGIN,y+22,419,92}, "App updates", 36, INK, true, LEFT);
-    control(l, (struct rect){500,y+22,230,92}, KV_CHECK_OTA, "Check", false, enabled);
-    if (v->ota_available)
-        control(l, (struct rect){749,y+22,263,92}, KV_DOWNLOAD_OTA,
+    if (v->ota_enabled) {
+        y += 46;
+        if (s)
+            rule(s, y, INK);
+        bool enabled = v->ota_ready && !v->syncing && !v->ota_busy && !v->power_busy;
+        label(s, (struct rect){MARGIN,y+10,419,76}, "App updates", 36, INK, true, LEFT);
+        control(l, (struct rect){500,y+10,230,76}, KV_CHECK_OTA, "Check", false, enabled);
+        if (v->ota_available)
+            control(l, (struct rect){749,y+10,263,76}, KV_DOWNLOAD_OTA,
 #ifdef KV_DESKTOP
-                "Download",
+                    "Download",
 #else
-                "Install",
+                    "Install",
 #endif
-                true, enabled);
-    label(s, (struct rect){MARGIN,y+136,BODY_WIDTH,70},
-          v->ota_ready ? v->ota_message : "Check update settings and the built-in signing key.", 28, INK, true, LEFT);
+                    true, enabled);
+        label(s, (struct rect){MARGIN,y+89,BODY_WIDTH,48},
+              v->ota_ready ? v->ota_message : "Check update settings and the built-in signing key.",
+              28, INK, true, LEFT);
+    }
 #endif
+    label(s, (struct rect){MARGIN,1245,BODY_WIDTH,35}, v->power_message, 25, MUTED, false, LEFT);
+    control(l, (struct rect){MARGIN,1282,456,84}, KV_POWER_OFF, "Power off", false, power_available(v));
+    control(l, (struct rect){552,1282,460,84}, KV_POWER_REBOOT, "Reboot", false, power_available(v));
 }
 
 static bool remote_error(const struct kv_view *v)
@@ -751,11 +775,15 @@ enum kv_action kv_hit(const struct kv_view *v, int x, int y)
 {
     if (x < 0 || x >= KV_WIDTH || y < 0 || y >= KV_HEIGHT)
         return KV_NONE;
+    struct layout l = {.x = x, .y = y};
+    if (v->power_prompt) {
+        power_confirmation(&l, v);
+        return l.hit;
+    }
     if (y >= KV_NAV_Y)
         return page_actions[x * KV_PAGE_COUNT / KV_WIDTH];
     if (v->auth || v->terminal)
         return KV_NONE;
-    struct layout l = {.x = x, .y = y};
     if (v->page == KV_DEVICE)
         device_page(&l, v);
     else if (v->page == KV_SETTINGS)
@@ -1230,6 +1258,10 @@ static void draw_page(struct surface *s, const struct kv_view *v, bool footer_on
     struct layout l = {.s = s, .x = -1, .y = -1};
     if (footer_only) {
         draw_navigation(s, KV_NAV_Y, v);
+        return;
+    }
+    if (v->power_prompt) {
+        power_confirmation(&l, v);
         return;
     }
     if (v->auth || v->terminal)

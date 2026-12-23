@@ -82,10 +82,15 @@ enum kv_action {
     KV_PASSWORD_LOCK,
     KV_OPEN_TERMINAL,
     KV_TOGGLE_SOURCES,
+    KV_POWER_OFF,
+    KV_POWER_REBOOT,
+    KV_POWER_CANCEL,
+    KV_POWER_CONFIRM,
 };
 
 struct kv_view {
     enum kv_page page;
+    enum kv_action power_prompt;
     const char *calendar_path;
     const char *workdir;
     const char *battery;
@@ -98,6 +103,7 @@ struct kv_view {
     const char *firmware;
     const char *storage;
     const char *message;
+    const char *power_message;
     const struct kv_tools *tools;
     const struct kv_settings *settings;
     const struct kv_weather *weather;
@@ -118,6 +124,7 @@ struct kv_view {
     int full_refresh_minutes;
     bool syncing;
     bool calendar_offline;
+    bool power_busy;
 #ifdef KV_OTA
     const char *ota_message;
     bool ota_ready;

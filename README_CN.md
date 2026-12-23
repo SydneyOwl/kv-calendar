@@ -65,7 +65,7 @@ status kindle-calendar
 
 ### 让专用日历屏常亮
 
-确认日历能稳定启动，并保留可用的 USB SSH，再启用此项。[disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh) 会等待 15 秒、阻止屏保、停止原厂界面和包括 `otaupd` 在内的部分后台服务，并将 PagePress 力度设为 Firm。设备上有 `/mnt/us/booting.png` 时会显示这张图，可自行提供。
+确认日历能稳定启动，并保留可用的 USB SSH，再启用此项。[disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh) 会等待 15 秒、阻止屏保、停止原厂界面和包括 `otaupd` 在内的部分后台服务，并启用 PagePress。
 
 ```sh
 cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
@@ -78,6 +78,8 @@ chmod +x /mnt/us/disable-kindle-services.sh
 mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf /etc/upstart/disable-kindle-services.conf
 mntroot ro
 ```
+
+更新已有的专用日历屏部署时，请在重启前一起替换两个 Upstart 配置和 `/mnt/us/disable-kindle-services.sh`。
 
 要恢复原厂阅读界面，临时将系统分区挂载为可写，把 `disable-kindle-services.conf` 和已安装的 `kindle-calendar.conf` 移出 `/etc/upstart/`，恢复只读后重启 Kindle，让原厂服务随开机恢复。
 
@@ -118,7 +120,11 @@ Remote 默认每 60 秒后台同步。可在 **Settings → Calendar** 选择 15
 
 局部刷新和非 GC16 模式会积累残影。定时全刷可选 `Off`、10 分钟、30 分钟和 1、2、4、12、24 小时，默认 1 小时。到时间且期间有过刷新时，当前页面会以 `GC16` 完整刷新一次（屏幕会闪一下）。
 
+Kindle 上的日历首帧会以 `GC16` 全屏刷新。
+
 Device 显示 Wi-Fi 连接状态。Wi-Fi 由 Kindle 系统管理。
+
+在 Kindle 的 **Device** 页点 **Power off** 或 **Reboot**，再确认关机或重启。应用检查或安装更新时，这两个按钮会禁用。
 
 应用只读 `calendar.conf`。来源、两组偏好和硬件设置保存在 `prefs.dat`，旧的 `settings.conf` 不读取、不迁移、不删除。
 

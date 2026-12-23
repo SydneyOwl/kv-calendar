@@ -8,6 +8,7 @@
 #include <poll.h>
 #include <regex.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,24 @@
 #define FIRMWARE "/etc/prettyversion.txt"
 #define STORAGE_PATH "/mnt/us"
 #define LIPC_TIMEOUT_MS 1500
+
+pid_t kv_start_power_command(bool reboot)
+{
+    const char *name = reboot ? "reboot" : "poweroff";
+    char *const args[] = {(char *)name, NULL};
+    const char *path = reboot ? "/sbin/reboot" : "/sbin/poweroff";
+    pid_t child;
+    int error = posix_spawn(&child, path, NULL, NULL, args, environ);
+    if (error == ENOENT || error == ENOTDIR) {
+        path = reboot ? "/usr/sbin/reboot" : "/usr/sbin/poweroff";
+        error = posix_spawn(&child, path, NULL, NULL, args, environ);
+    }
+    if (error != 0) {
+        fprintf(stderr, "kv-app: %s: %s\n", path, strerror(error));
+        return -1;
+    }
+    return child;
+}
 
 static char *read_trimmed(const char *path, char *buffer, size_t size)
 {

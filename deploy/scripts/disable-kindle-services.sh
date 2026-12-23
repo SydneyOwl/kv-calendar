@@ -24,8 +24,3 @@ stop demd
 stop perfd
 
 lipc-set-prop com.lab126.deviced fsrkeypadEnable 1
-lipc-set-prop com.lab126.deviced fsrkeypadPressure 2
-
-if [ -f /mnt/us/booting.png ]; then
-    eips -g /mnt/us/booting.png
-fi

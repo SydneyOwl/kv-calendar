@@ -156,6 +156,9 @@ struct app {
     bool clean_black;
     int clean_frames_left; /* 0 cleans until a key press; otherwise a countdown alert. */
     enum kv_page clean_return_page;
+#ifndef KV_DESKTOP
+    pid_t power_worker;
+#endif
 #ifdef KV_OTA
     char ota_version[40];
     pid_t ota_worker;
@@ -1478,6 +1481,34 @@ static void apply_action(struct app *app, enum kv_action action)
     case KV_GO_DEVICE:
         change_page(app, KV_DEVICE);
         break;
+    case KV_POWER_OFF:
+    case KV_POWER_REBOOT:
+        if (app->view.page == KV_DEVICE && !app->view.power_busy && !ota_running(app)) {
+            app->view.power_prompt = action;
+            app->view.power_message = NULL;
+            app->dirty = true;
+        }
+        break;
+    case KV_POWER_CANCEL:
+        app->view.power_prompt = KV_NONE;
+        app->dirty = true;
+        break;
+    case KV_POWER_CONFIRM:
+        if (!app->view.power_prompt || app->dirty || app->view.power_busy || ota_running(app))
+            break;
+#ifdef KV_DESKTOP
+        app->view.power_message = "Power controls are only available on Kindle";
+#else
+        bool reboot = app->view.power_prompt == KV_POWER_REBOOT;
+        cancel_fetch(app);
+        app->power_worker = kv_start_power_command(reboot);
+        app->view.power_busy = app->power_worker > 0;
+        app->view.power_message = app->view.power_busy ?
+            (reboot ? "Rebooting..." : "Powering off...") : "Could not start power command";
+#endif
+        app->view.power_prompt = KV_NONE;
+        app->dirty = true;
+        break;
     case KV_GO_SETTINGS:
         change_page(app, KV_SETTINGS);
         break;
@@ -1719,7 +1750,7 @@ static void keyboard_input(struct app *app, struct kv_tool_input key)
 
 static void handle_tap(struct app *app, int x, int y, bool trace_touch)
 {
-    if (app->closing_input || idle_expired(app, now_ms()))
+    if (app->closing_input || app->view.power_busy || idle_expired(app, now_ms()))
         return;
     if (app->view.unlocked)
         app->idle_deadline = now_ms() + SESSION_TIMEOUT_MS;
@@ -1746,7 +1777,7 @@ static void handle_tap(struct app *app, int x, int y, bool trace_touch)
 
 static void handle_pagepress(struct app *app, int direction)
 {
-    if (app->view.auth || app->closing_input)
+    if (app->view.auth || app->closing_input || app->view.power_prompt || app->view.power_busy)
         return;
     if (app->view.terminal) {
         keyboard_input(app, (struct kv_tool_input){direction < 0 ? KV_KEY_PGUP : KV_KEY_PGDN, 0});
@@ -1782,6 +1813,10 @@ static bool desktop_input_ready(struct app *app, bool trace_touch)
             return true;
         case KV_DESKTOP_CLOSE:
         case KV_DESKTOP_ESCAPE:
+            if (action == KV_DESKTOP_ESCAPE && app->view.power_prompt) {
+                apply_action(app, KV_POWER_CANCEL);
+                break;
+            }
             if (action == KV_DESKTOP_ESCAPE && (app->view.auth || app->view.terminal)) {
                 close_input(app);
                 break;
@@ -1896,6 +1931,21 @@ static int check_startup_failure(bool resumed, char **argv)
 }
 
 #ifndef KV_DESKTOP
+static void finish_power_command(struct app *app)
+{
+    if (!app->view.power_busy)
+        return;
+    int status;
+    pid_t result = waitpid(app->power_worker, &status, WNOHANG);
+    if (result == 0 || (result == -1 && errno == EINTR))
+        return;
+    app->power_worker = 0;
+    app->view.power_busy = false;
+    app->view.power_message = result > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0 ?
+        "Power request sent" : "Power command failed";
+    app->dirty = true;
+}
+
 static volatile pid_t watchdog_child;
 static volatile sig_atomic_t watchdog_signal;
 
@@ -2106,6 +2156,9 @@ int main(int argc, char **argv)
         .sync_interval_seconds = app.settings.interval_seconds,
         .refresh_mode = app.settings.refresh_mode,
         .full_refresh_minutes = app.settings.full_refresh_minutes,
+#ifndef KV_DESKTOP
+        .full_refresh = !trial, /* Replace the previous owner's screen contents. */
+#endif
         .tools = &app.tools,
         .app_version = kv_app_version(),
 #ifdef KV_OTA
@@ -2129,6 +2182,9 @@ int main(int argc, char **argv)
 
     int result = 0;
     while (!interrupted) {
+#ifndef KV_DESKTOP
+        finish_power_command(&app);
+#endif
         finish_fetch(&app);
 #ifdef KV_OTA
         finish_ota_worker(&app);
@@ -2229,7 +2285,7 @@ int main(int argc, char **argv)
             app.tool_updates = 0;
         }
         now = now_ms();
-        if (app.fetcher <= 0 && !ota_running(&app) && now >= app.next_fetch)
+        if (app.fetcher <= 0 && !app.view.power_busy && !ota_running(&app) && now >= app.next_fetch)
             start_fetch(&app);
         if (can_draw && (app.dirty || app.partial_updates))
             continue;
@@ -2237,7 +2293,7 @@ int main(int argc, char **argv)
 #ifdef KV_OTA
                            app.ota_worker > 0 ? app.ota_deadline :
 #endif
-                           can_fetch(&app) ? app.next_fetch : 0;
+                           !app.view.power_busy && can_fetch(&app) ? app.next_fetch : 0;
         earlier(&deadline, app.queue_expires);
         earlier(&deadline, app.clean_deadline);
         earlier(&deadline, app.draw_retry);
