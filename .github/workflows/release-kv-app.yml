@@ -66,11 +66,26 @@ jobs:
             test "$?" -eq 1
           fi
 
-      - name: Pass only the public executable to the release job
+      - name: Package the public release ZIP
+        run: |
+          release_dir="$RUNNER_TEMP/public/bin"
+          package=$(mktemp -d "$RUNNER_TEMP/public-package.XXXXXX")
+          git archive --format=tar "$GITHUB_SHA" -- \
+            calendar.conf.example README.md README_CN.md LICENSE deploy licenses docs/releases.md \
+            | tar -xf - -C "$package"
+          install -m 0755 "$release_dir/kv-app" "$package/kv-app"
+          chmod 0755 "$package"/deploy/scripts/*.sh
+          (
+            cd "$package"
+            python3 -m zipfile -c "$release_dir/kindle-voyage-calendar-$GITHUB_REF_NAME.zip" \
+              kv-app calendar.conf.example README.md README_CN.md LICENSE deploy licenses docs
+          )
+
+      - name: Pass the public ZIP to the release job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: public-firmware
-          path: ${{ runner.temp }}/public/bin/kv-app
+          path: ${{ runner.temp }}/public/bin/kindle-voyage-calendar-${{ github.ref_name }}.zip
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -92,24 +107,33 @@ jobs:
           test "$current" = "$GITHUB_SHA"
 
       # No checkout or execution of repository code in the write-enabled job.
-      - name: Publish the public firmware and checksum
+      - name: Publish the public ZIP and checksum
         env:
           GH_TOKEN: ${{ github.token }}
           OTA_SIGNATURES: *ota-signatures
           GH_REPO: ${{ github.repository }}
         run: |
           gh run download "$GITHUB_RUN_ID" --name public-firmware
-          test -s kv-app
-          if LC_ALL=C grep -aFq -e "$OTA_SIGNATURES" kv-app; then
-            echo '::error::Refusing to publish an OTA build.'
-            exit 1
-          else
-            test "$?" -eq 1
-          fi
-          sha256sum kv-app > kv-app.sha256
-          gh release create "$GITHUB_REF_NAME" kv-app kv-app.sha256 --verify-tag \
+          bundle="kindle-voyage-calendar-$GITHUB_REF_NAME.zip"
+          test -s "$bundle"
+          python3 - "$bundle" <<'PY'
+          import os
+          import sys
+          from zipfile import ZipFile
+
+          with ZipFile(sys.argv[1]) as archive:
+              if archive.namelist().count("kv-app") != 1:
+                  sys.exit("The release ZIP must contain exactly one kv-app.")
+              executable = archive.read("kv-app")
+          if not executable:
+              sys.exit("The release ZIP contains an empty kv-app.")
+          if any(marker.encode() in executable for marker in os.environ["OTA_SIGNATURES"].splitlines()):
+              sys.exit("Refusing to publish an OTA build.")
+          PY
+          sha256sum "$bundle" > "$bundle.sha256"
+          gh release create "$GITHUB_REF_NAME" "$bundle" "$bundle.sha256" --verify-tag \
             --title "$GITHUB_REF_NAME" \
-            --notes "Kindle Voyage firmware built without the experimental OTA module. [MIT License]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_REF_NAME/LICENSE)"
+            --notes "The public Kindle Voyage package includes kv-app, a sample configuration, both READMEs, deployment files, and licenses. [MIT License]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_REF_NAME/LICENSE)"
 
   private-ota:
     if: github.event.created

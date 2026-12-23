@@ -18,7 +18,7 @@ Optional weather data is subject to the provider’s terms and pricing. [QWeathe
 
 ## Run on Kindle
 
-1. Download `kv-app` from GitHub Releases or [build it yourself](#build-from-source). Copy the executable and [calendar.conf.example](calendar.conf.example) to `/mnt/us/kindle-calendar/` on the Kindle.
+1. Download and extract `kindle-voyage-calendar-<version>.zip` from GitHub Releases, or [build `kv-app` yourself](#build-from-source). Copy `kv-app` and [calendar.conf.example](calendar.conf.example) to `/mnt/us/kindle-calendar/` on the Kindle.
 2. Copy the example to `calendar.conf`. **For offline use, an empty, readable file is enough.** To enable online features, enter values directly after `=` without quotes. Keep the completed file on the device.
 3. Pause any other scheduled screen refreshes and launch the app over SSH.
 

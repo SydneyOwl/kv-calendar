@@ -27,7 +27,7 @@ Local 显示天气时，点天气区左下角的 **QWeather** 或旁边的信息
 
 ## 在 Kindle 上试跑
 
-1. 从 GitHub Releases 下载 `kv-app`，或使用自己编译的 `dist/arm/bin/kv-app`。将它和 [calendar.conf.example](calendar.conf.example) 放到 Kindle 的 `/mnt/us/kindle-calendar/`。
+1. 从 GitHub Releases 下载并解压 `kindle-voyage-calendar-<版本>.zip`，或使用自己编译的 `dist/arm/bin/kv-app`。将 `kv-app` 和 [calendar.conf.example](calendar.conf.example) 放到 Kindle 的 `/mnt/us/kindle-calendar/`。
 2. 将样例复制为 `calendar.conf`。纯离线可用可读的空文件。按需要填写以下配置，等号后直接写值，不加引号。已填写的文件只保留在设备上。
 
    - Remote 的 `url` 填写服务的 HTTPS 根地址。远程服务需自行提供，接口见[远程同步](#远程同步)。需要认证时填写服务端签发的 `client_key` 原文，不带 `Bearer`。如果兼容服务允许匿名访问，可将 `client_key` 留空或省略。若系统缺少根证书，可在应用目录放置可信 PEM 文件，并指定 `ca_file=ca.pem`。
