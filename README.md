@@ -44,38 +44,23 @@ The Kindle watchdog restarts the app five seconds after a crash or unexpected ex
 
 Enable these options as needed on a jailbroken Kindle Voyage with root SSH access. Confirm the [manual run](#run-on-kindle) works, then stop it with `Ctrl+C`. Copy the repository's `deploy/` folder to `/mnt/us/kindle-calendar/deploy/`, keeping LF line endings. Run the commands below in the Kindle's root shell. [USBNetwork setup](https://wiki.mobileread.com/wiki/USBNetwork)
 
-### Start the calendar at boot
+### Start the dedicated calendar at boot
 
-[kindle-calendar.conf](deploy/kindle-calendar.conf) is the Upstart job. It waits up to 60 seconds for an executable `kv-app` and a readable `calendar.conf` under `/mnt/us/kindle-calendar/`. Kindle Voyage stores Upstart jobs under `/etc/upstart/`. [Voyage Upstart reference](https://www.mobileread.com/forums/showthread.php?t=359367)
+Install both Upstart jobs and keep USB SSH access available. After Kindle's `cmd` job starts, [disable-kindle-services.conf](deploy/disable-kindle-services.conf) runs [disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh). The script waits 15 seconds, prevents the screensaver, stops the stock interface and several background services including `otaupd`, and enables PagePress.
 
-```sh
-mntroot rw && cp /mnt/us/kindle-calendar/deploy/kindle-calendar.conf /etc/upstart/kindle-calendar.conf
-mntroot ro
-start kindle-calendar
-status kindle-calendar
-```
-
-If `start` reports an unknown job, run `initctl reload-configuration` if your firmware supports it, then try `start` again. A normal Kindle restart also loads the job. Check `/tmp/kindle-calendar.log` if startup times out. Use `stop kindle-calendar` to stop the current run. To disable startup, run `mntroot rw`, move `kindle-calendar.conf` out of `/etc/upstart/`, then run `mntroot ro`. [Upstart command reference](https://manpages.debian.org/wheezy/upstart/initctl.8.en.html)
-
-### Keep the screen on for a dedicated calendar
-
-Use this option after the calendar starts reliably and while you still have USB SSH access. [disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh) waits 15 seconds, prevents the screensaver, stops the stock interface and several system services including `otaupd`, and enables PagePress.
+[kindle-calendar.conf](deploy/kindle-calendar.conf) waits up to 60 seconds for `kv-app` to be executable and `calendar.conf` to be readable. When the service-disabling job is installed, it then waits for the script to finish during the current boot before launching `kv-app`. Kindle Voyage stores the job files under `/etc/upstart/`. [Voyage Upstart reference](https://www.mobileread.com/forums/showthread.php?t=359367)
 
 ```sh
 cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
 chmod +x /mnt/us/disable-kindle-services.sh
-```
-
-For the current boot only, run `/bin/sh /mnt/us/disable-kindle-services.sh`. To run it at boot, install [disable-kindle-services.conf](deploy/disable-kindle-services.conf). It runs the executable script at `/mnt/us/disable-kindle-services.sh` once after the Kindle's `cmd` job starts. `stop/waiting` after it finishes is normal.
-
-```sh
-mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf /etc/upstart/disable-kindle-services.conf
+mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf \
+    /mnt/us/kindle-calendar/deploy/kindle-calendar.conf /etc/upstart/
 mntroot ro
 ```
 
-When updating an existing dedicated calendar setup, replace both Upstart job files and `/mnt/us/disable-kindle-services.sh` before rebooting.
+Reboot the Kindle after installing or updating both job files and the script. If the calendar stays on the previous screen, check `/tmp/disable-kindle-services.log` and `/tmp/kindle-calendar.log`. The calendar keeps waiting while the script is still running. `status disable-kindle-services` normally shows `stop/waiting` once the job has exited. Use `stop kindle-calendar` to stop the current calendar run. [Upstart command reference](https://manpages.debian.org/wheezy/upstart/initctl.8.en.html)
 
-To return to the stock reading interface, move `disable-kindle-services.conf` and, if installed, `kindle-calendar.conf` out of `/etc/upstart/` while the root filesystem is writable. Restore read-only mode and restart the Kindle to restore the system services.
+To return to the stock reading interface, move both job files out of `/etc/upstart/` while the root filesystem is writable. Restore read-only mode and reboot the Kindle.
 
 ### Reconnect Wi-Fi daily at 06:00
 

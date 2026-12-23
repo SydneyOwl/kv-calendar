@@ -50,38 +50,23 @@ Kindle 版默认带守护进程。应用崩溃或异常退出后，等 5 秒自�
 
 以下选项可按需启用，适用于已越狱、可以通过 SSH 进入 root shell 的 Kindle Voyage。先按[手动试跑](#在-kindle-上试跑)确认日历正常，再按 `Ctrl+C` 退出。把仓库的 `deploy/` 文件夹复制到 `/mnt/us/kindle-calendar/deploy/`，保留 LF 换行。下面的命令都在 Kindle 的 root shell 中执行。[USBNetwork 安装说明](https://wiki.mobileread.com/wiki/USBNetwork)
 
-### 让日历开机启动
+### 开机启动专用日历屏
 
-[kindle-calendar.conf](deploy/kindle-calendar.conf) 是日历的 Upstart 任务。它最多等约 60 秒，直到 `/mnt/us/kindle-calendar/` 下的 `kv-app` 可执行、`calendar.conf` 可读。Voyage 的 Upstart 任务放在 `/etc/upstart/`。[Voyage 自启动参考](https://www.mobileread.com/forums/showthread.php?t=359367)
+一起安装两个 Upstart 任务，并保留可用的 USB SSH。Kindle 的 `cmd` 任务启动后，[disable-kindle-services.conf](deploy/disable-kindle-services.conf) 会运行 [disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh)。脚本先等 15 秒，再阻止屏保、停止原厂界面和包括 `otaupd` 在内的部分后台服务，并启用 PagePress。
 
-```sh
-mntroot rw && cp /mnt/us/kindle-calendar/deploy/kindle-calendar.conf /etc/upstart/kindle-calendar.conf
-mntroot ro
-start kindle-calendar
-status kindle-calendar
-```
-
-如果 `start` 报任务未知，固件支持时可执行 `initctl reload-configuration` 后再试，也可正常重启 Kindle 载入任务。启动超时可查看 `/tmp/kindle-calendar.log`。用 `stop kindle-calendar` 停止本次运行。要取消开机启动，执行 `mntroot rw`，把 `kindle-calendar.conf` 移出 `/etc/upstart/`，再执行 `mntroot ro`。[Upstart 命令参考](https://manpages.debian.org/wheezy/upstart/initctl.8.en.html)
-
-### 让专用日历屏常亮
-
-确认日历能稳定启动，并保留可用的 USB SSH，再启用此项。[disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh) 会等待 15 秒、阻止屏保、停止原厂界面和包括 `otaupd` 在内的部分后台服务，并启用 PagePress。
+[kindle-calendar.conf](deploy/kindle-calendar.conf) 最多等约 60 秒，直到 `kv-app` 可执行、`calendar.conf` 可读。已安装停服务任务时，日历还会等本次开机的停服务脚本执行结束，再启动 `kv-app`。Voyage 的 Upstart 配置放在 `/etc/upstart/`。[Voyage 自启动参考](https://www.mobileread.com/forums/showthread.php?t=359367)
 
 ```sh
 cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
 chmod +x /mnt/us/disable-kindle-services.sh
-```
-
-只想在本次开机启用时，执行 `/bin/sh /mnt/us/disable-kindle-services.sh`。每次开机都要执行时，安装 [disable-kindle-services.conf](deploy/disable-kindle-services.conf)。该任务在 Kindle 的 `cmd` 服务启动后执行一次 `/mnt/us/disable-kindle-services.sh`，脚本执行完显示 `stop/waiting` 属正常。
-
-```sh
-mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf /etc/upstart/disable-kindle-services.conf
+mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf \
+    /mnt/us/kindle-calendar/deploy/kindle-calendar.conf /etc/upstart/
 mntroot ro
 ```
 
-更新已有的专用日历屏部署时，请在重启前一起替换两个 Upstart 配置和 `/mnt/us/disable-kindle-services.sh`。
+安装或更新时一起替换两个 Upstart 配置和脚本，然后重启 Kindle。若日历迟迟未出现，可查看 `/tmp/disable-kindle-services.log` 和 `/tmp/kindle-calendar.log`。停服务脚本未退出时，日历会继续等待。正常执行完后，`status disable-kindle-services` 显示 `stop/waiting`。可用 `stop kindle-calendar` 停止本次日历运行。[Upstart 命令参考](https://manpages.debian.org/wheezy/upstart/initctl.8.en.html)
 
-要恢复原厂阅读界面，临时将系统分区挂载为可写，把 `disable-kindle-services.conf` 和已安装的 `kindle-calendar.conf` 移出 `/etc/upstart/`，恢复只读后重启 Kindle，让原厂服务随开机恢复。
+要恢复原厂阅读界面，临时将系统分区挂载为可写，把两个 Upstart 配置移出 `/etc/upstart/`，恢复只读后重启 Kindle。
 
 ### 每天 06:00 重连 Wi-Fi
 
