@@ -52,9 +52,9 @@ Kindle 版默认带守护进程。应用崩溃或异常退出后，等 5 秒自�
 
 ### 开机启动专用日历屏
 
-一起安装两个 Upstart 任务，并保留可用的 USB SSH。Kindle 的 `cmd` 任务启动后，[disable-kindle-services.conf](deploy/disable-kindle-services.conf) 会运行 [disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh)。脚本先等 15 秒，再阻止屏保、停止原厂界面和包括 `otaupd` 在内的部分后台服务，并启用 PagePress。
+开机部署需要同时安装两个 Upstart 任务，并保留可用的 USB SSH。`kindle-calendar` 开始启动时，Upstart 会先运行[停服务任务](deploy/disable-kindle-services.conf)，等它的 `pre-start` 执行完再继续。这一步会运行 [disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh)。脚本先等 15 秒，再阻止屏保、停止原厂界面和包括 `otaupd` 在内的部分后台服务，并启用 PagePress。[Upstart 启动顺序说明](https://manpages.debian.org/wheezy/upstart/starting.7.en.html)
 
-[kindle-calendar.conf](deploy/kindle-calendar.conf) 最多等约 60 秒，直到 `kv-app` 可执行、`calendar.conf` 可读。已安装停服务任务时，日历还会等本次开机的停服务脚本执行结束，再启动 `kv-app`。Voyage 的 Upstart 配置放在 `/etc/upstart/`。[Voyage 自启动参考](https://www.mobileread.com/forums/showthread.php?t=359367)
+[kindle-calendar.conf](deploy/kindle-calendar.conf) 要求停服务任务达到 `start/running` 状态，再等 `kv-app` 可执行、`calendar.conf` 可读，最多等约 60 秒。两个文件就绪后启动日历。Voyage 的 Upstart 配置放在 `/etc/upstart/`。[Voyage 自启动参考](https://www.mobileread.com/forums/showthread.php?t=359367)
 
 ```sh
 cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
@@ -64,7 +64,7 @@ mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf \
 mntroot ro
 ```
 
-安装或更新时一起替换两个 Upstart 配置和脚本，然后重启 Kindle。若日历迟迟未出现，可查看 `/tmp/disable-kindle-services.log` 和 `/tmp/kindle-calendar.log`。停服务脚本未退出时，日历会继续等待。正常执行完后，`status disable-kindle-services` 显示 `stop/waiting`。可用 `stop kindle-calendar` 停止本次日历运行。[Upstart 命令参考](https://manpages.debian.org/wheezy/upstart/initctl.8.en.html)
+安装或更新时一起替换两个 Upstart 配置和脚本，然后重启 Kindle。可通过 `/tmp/disable-kindle-services.log` 和 `/tmp/kindle-calendar.log` 查看启动进度。停服务脚本退出后，`status disable-kindle-services` 显示 `start/running`，此时没有常驻进程。同一次开机里重启日历会复用这个状态。脚本退出码记录在 `/tmp/disable-kindle-services.log`。可用 `stop kindle-calendar` 停止本次日历运行。[Upstart 命令参考](https://manpages.debian.org/wheezy/upstart/initctl.8.en.html)
 
 要恢复原厂阅读界面，临时将系统分区挂载为可写，把两个 Upstart 配置移出 `/etc/upstart/`，恢复只读后重启 Kindle。
 
