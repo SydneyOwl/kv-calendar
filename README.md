@@ -2,25 +2,82 @@
 
 **English** · [简体中文](README_CN.md)
 
-Turn a Kindle Voyage into an E Ink desk calendar. The clock and monthly calendar work offline. Add a QWeather forecast or display calendar images from your own HTTPS service. The Kindle must be able to run native programs and give the app access to the touchscreen, PagePress buttons, and E Ink display.
+Turn your Kindle Voyage into an E Ink desk calendar. Use the built-in calendar or display calendar images from your own HTTPS service.
 
-[Run on Kindle](#run-on-kindle) · [Boot setup](#deploy-on-a-jailbroken-kindle) · [Sample configuration](calendar.conf.example) · [Build from source](#build-from-source) · [Release guide (Chinese)](docs/releases.md) · [Disclaimer](#disclaimer)
+Running `kv-app` on a Kindle requires a **jailbroken Kindle Voyage**. Keep a reliable SSH connection that gives you a root shell. [USB SSH (USBNetwork)](https://wiki.mobileread.com/wiki/USBNetwork) is recommended for installation and troubleshooting after boot setup.
 
-> **The local terminal opens without a password by default.** It inherits the app’s privileges. If `kv-app` runs as root, anyone holding the device can run commands as root. On a shared Kindle, set an app password under **Settings → Security** before handing it over.
+The author's device is a **Kindle Voyage (7th generation)** running firmware **5.12.2**.
 
-## Disclaimer
+<p align="center">
+  <a href="docs/images/kindle-calendar.jpg"><img src="docs/images/kindle-calendar.jpg" alt="Kindle Voyage showing the local calendar and weather" height="330"></a>
+  <a href="docs/images/kindle-device.jpg"><img src="docs/images/kindle-device.jpg" alt="Kindle Voyage showing device information and power controls" height="330"></a>
+  <a href="docs/images/kindle-tools.jpg"><img src="docs/images/kindle-tools.jpg" alt="Kindle Voyage showing the stopwatch, countdown, and other tools" height="330"></a>
+</p>
 
-This is an independent third-party project for the Kindle Voyage. The software is provided as is. See the [MIT License](LICENSE) for warranty and liability terms.
+> [!IMPORTANT]
+> - This is an independent third-party app for the Kindle Voyage. The software is provided as is. See the [MIT License](LICENSE) for warranty and liability terms.
+> - Installing software on a jailbroken Kindle or modifying system jobs can disrupt normal operation, disable stock features such as automatic updates, or cause data loss. Back up the device and keep a way to recover it before modifying the system. Read the optional deployment scripts before running them as root.
+> - Optional weather data is subject to the provider’s terms and pricing. [QWeather service terms](https://dev.qweather.com/en/docs/terms/) · [QWeather pricing](https://dev.qweather.com/en/docs/finance/pricing/)
 
-Installing software on a jailbroken Kindle or modifying system jobs can disrupt normal operation, disable stock functions such as automatic updates, or cause data loss. Back up your device and keep a way to recover it before making system changes. Review the optional deployment scripts before running them with root privileges.
+## Calendar modes
 
-Optional weather data is subject to the provider’s terms and pricing. [QWeather service terms](https://dev.qweather.com/en/docs/terms/) · [QWeather pricing](https://dev.qweather.com/en/docs/finance/pricing/)
+Choose **Local** or **Remote** under **Settings → Calendar → Calendar source**. On first launch, the app selects Remote if `calendar.conf` contains a valid remote configuration. Otherwise, it selects Local. The app saves your selection. After editing the configuration, tap the selected mode again to reload it.
+
+![Calendar source settings showing the Local and Remote options](docs/images/local-remote.png)
+
+### Local mode
+
+The Kindle uses its system clock to draw the time, date, and monthly calendar on the device. For a calendar without weather, keep an empty, readable `calendar.conf` in the app directory. Set the time format, time zone, and first day of the week in **Settings → Calendar**.
+
+**Weather is optional.** To display it, get an API key from [QWeather](https://dev.qweather.com/en/) and add these three entries to the same `calendar.conf` file.
+
+```ini
+api_host=weather.example.com
+api_key=your_qweather_api_key
+location=116.41,39.92
+```
+
+Use the API hostname and key from the QWeather console. Enter only the hostname in `api_host`. Set `location` to the longitude and latitude in decimal degrees, in that order. The app sends coordinates to two decimal places.
+
+In Local mode, go to **Settings → Calendar → Enable weather** and select **On**. On the same page, choose a temperature unit and an update interval of 15, 30, 60, or 120 minutes. The default is 30 minutes.
+
+With weather enabled, the app requests these QWeather endpoints according to the age of its cache.
+
+| Endpoint | Purpose | When requested |
+| --- | --- | --- |
+| `/weather/v1/current` | Current temperature, feels-like temperature, humidity, and wind | Every weather update |
+| `/weather/v1/hourly` | Hourly forecast used to calculate the chance of rain over the next 12 hours | When the cache reaches one hour or is empty |
+| `/weather/v1/daily` | Today’s high and low temperatures, sunrise, and sunset | When the cache reaches six hours or is missing today’s forecast |
+| `/airquality/v1/current` | Current air quality index (AQI) | When the cache reaches one hour or is empty |
+
+All four endpoints share the **50,000 free requests per calendar month** under QWeather’s Weather and Basic Services. A Kindle running around the clock with the default 30-minute interval and a working cache uses about **100 requests per day**, or **3,000 per 30 days**. With weather off, the local calendar makes no weather requests. [QWeather pricing](https://dev.qweather.com/en/docs/finance/pricing/) · [Console usage statistics](https://console.qweather.com/statistic) · [API key usage limits](https://dev.qweather.com/en/docs/configuration/authentication/)
+
+### Remote mode
+
+Use Remote mode to design your own calendar screen. Your server generates the image however you like. The Kindle downloads it periodically and shows it on the **Calendar** page. The photo below shows how a server-provided image appears on the device.
+
+<p align="center">
+  <a href="docs/images/kindle-remote.jpg"><img src="docs/images/kindle-remote.jpg" alt="Kindle Voyage in Remote mode displaying a photo returned by the server" height="370"></a>
+</p>
+
+The [self-hosted remote calendar guide](docs/remote-calendar-en.md) shows how to serve a static PNG and documents the HTTPS endpoint, optional authentication, and optional tappable sensor charts.
 
 ## Run on Kindle
 
-1. Download and extract `kindle-voyage-calendar-<version>.zip` from GitHub Releases, or [build `kv-app` yourself](#build-from-source). Copy `kv-app` and [calendar.conf.example](calendar.conf.example) to `/mnt/us/kindle-calendar/` on the Kindle.
-2. Copy the example to `calendar.conf`. **For offline use, an empty, readable file is enough.** To enable online features, enter values directly after `=` without quotes. Keep the completed file on the device.
-3. Pause any other scheduled screen refreshes and launch the app over SSH.
+> [!IMPORTANT]
+> - These steps require a jailbroken Kindle Voyage with root shell access over SSH.
+> - Before installation, connect once to confirm that you can reach the root shell. Keep USB SSH available so you can reconnect even if the Kindle loses Wi-Fi.
+> - **Local Terminal opens without a password by default.** If you start the app as root using the steps below, anyone using the terminal can run commands as root. Before sharing the Kindle, set an app password under **Settings → Security**.
+
+### Try it manually
+
+1. Download and extract `kindle-voyage-calendar-<version>.zip` from GitHub Releases, or use the `dist/arm/bin/kv-app` you [built from source](#build-from-source). Copy `kv-app` and [calendar.conf.example](calendar.conf.example) to `/mnt/us/kindle-calendar/` on the Kindle.
+2. Copy `calendar.conf.example` to `calendar.conf`. For offline use, an empty, readable file is enough. Enter any configuration values directly after `=` without quotes, and keep the completed file on the device.
+
+   - See [Calendar modes](#calendar-modes) for weather and self-hosted image configuration.
+   - To upgrade, stop the calendar, replace `kv-app` with the copy from the new release, and start the calendar again.
+
+3. Pause any other scheduled screen refreshes, then run the following commands from the Kindle’s SSH shell.
 
    ```sh
    cd /mnt/us/kindle-calendar
@@ -28,183 +85,121 @@ Optional weather data is subject to the provider’s terms and pricing. [QWeathe
    ./kv-app /mnt/us/kindle-calendar
    ```
 
-Press `Ctrl+C` to exit the manual run. If Upstart already manages the app, stop that instance before launching it manually.
+Press `Ctrl+C` to exit a manual run. If Upstart is already running the calendar, stop that instance first.
 
-### Optional services
-
-- **Local weather** — Enter your QWeather `api_host` (hostname only), `api_key`, and `location` (decimal longitude,latitude only, such as `location=116.41,39.92`). Requests use two decimal places. With weather disabled or configuration incomplete, the clock and calendar still work. Updates run every 30 minutes by default. Choose 15, 30, 60, or 120 minutes based on [QWeather pricing](https://dev.qweather.com/en/docs/finance/pricing/) and [API Key limits](https://dev.qweather.com/en/docs/configuration/authentication/). Each refresh calls several endpoints.
-- **Remote calendar** — Set `url` to the HTTPS base URL of a [compatible server](#remote-sync) you provide. If the service requires authentication, enter the raw `client_key` without the `Bearer` prefix. For anonymous access, leave it blank or omit it. If the Kindle lacks the required root certificate, put a trusted PEM file in the app directory and set `ca_file=ca.pem`.
-- **Updates** — Replace `kv-app` manually to upgrade. OTA updates are experimental and excluded from public builds. Setup instructions are not yet public.
-
-### Automatic recovery
-
-The Kindle watchdog restarts the app five seconds after a crash or unexpected exit. Repeated failures double the delay up to five minutes. Ten minutes of stable operation reset the delay. The watchdog respects normal exits (`Ctrl+C` or `SIGTERM`) and leaves an existing instance alone. Pass `--no-watchdog` to disable it. The app retries failed display refreshes every five seconds and exits after ten consecutive failures.
+The Kindle app enables its watchdog by default. After a crash or unexpected exit, the watchdog restarts the app after five seconds. Repeated failures double the delay up to five minutes. Ten minutes of stable operation reset it to five seconds. A normal exit (`Ctrl+C` or `SIGTERM`) or an already running instance prevents a restart. Pass `--no-watchdog` to disable it. The app retries a failed screen refresh every five seconds and exits after ten consecutive failures.
 
 ## Deploy on a jailbroken Kindle
 
-Enable these options as needed on a jailbroken Kindle Voyage with root SSH access. Confirm the [manual run](#run-on-kindle) works, then stop it with `Ctrl+C`. Copy the repository's `deploy/` folder to `/mnt/us/kindle-calendar/deploy/`, keeping LF line endings. Run the commands below in the Kindle's root shell. [USBNetwork setup](https://wiki.mobileread.com/wiki/USBNetwork)
+[Try the app manually](#try-it-manually) and confirm that the calendar displays correctly, then exit with `Ctrl+C`. Use USB SSH for boot setup and troubleshooting.
 
 ### Start the dedicated calendar at boot
 
-This setup requires both Upstart jobs. Keep USB SSH access available. When `kindle-calendar` begins starting, Upstart runs [disable-kindle-services](deploy/disable-kindle-services.conf) and waits for its `pre-start` step to finish. That step runs [disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh), which waits 15 seconds, prevents the screensaver, stops the stock interface and several background services including `otaupd`, and enables PagePress. [Upstart startup ordering](https://manpages.debian.org/wheezy/upstart/starting.7.en.html)
+At startup, the Kindle turns off the screensaver, stops the stock interface and some background services including automatic updates, and enables PagePress before launching the calendar.
 
-[kindle-calendar.conf](deploy/kindle-calendar.conf) requires `disable-kindle-services` to reach `start/running`. It then waits up to 60 seconds for `kv-app` to be executable and `calendar.conf` to be readable before launching the app. Kindle Voyage stores the job files under `/etc/upstart/`. [Voyage Upstart reference](https://www.mobileread.com/forums/showthread.php?t=359367)
+1. Copy the entire `deploy/` folder from the ZIP or the repository to the Kindle so its contents are under `/mnt/us/kindle-calendar/deploy/`.
+2. Run the following commands in the Kindle’s root shell. These install the script that keeps the calendar screen active and both required Upstart jobs, then mount the system partition read-only again.
 
-```sh
-cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
-chmod +x /mnt/us/disable-kindle-services.sh
-mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf \
-    /mnt/us/kindle-calendar/deploy/kindle-calendar.conf /etc/upstart/
-mntroot ro
-```
+   ```sh
+   cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
+   chmod +x /mnt/us/disable-kindle-services.sh
+   mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf \
+       /mnt/us/kindle-calendar/deploy/kindle-calendar.conf /etc/upstart/
+   mntroot ro
+   ```
 
-Reboot the Kindle after installing or updating both job files and the script. Check `/tmp/disable-kindle-services.log` and `/tmp/kindle-calendar.log` for startup progress. After the script exits, `status disable-kindle-services` shows `start/running` without a process ID. That state lasts until shutdown, so restarting the calendar in the same boot reuses the completed step. The script's exit code is recorded in `/tmp/disable-kindle-services.log`. Use `stop kindle-calendar` to stop the current calendar run. [Upstart command reference](https://manpages.debian.org/wheezy/upstart/initctl.8.en.html)
+3. Reboot the Kindle and wait for the calendar to appear. To update the boot setup, follow the same three steps to replace the script and both job files together.
 
-To return to the stock reading interface, move both job files out of `/etc/upstart/` while the root filesystem is writable. Restore read-only mode and reboot the Kindle.
+If the calendar does not appear, check `/tmp/kindle-calendar.log` and `/tmp/disable-kindle-services.log` over SSH. To stop the calendar temporarily, run `stop kindle-calendar`.
 
-### Reconnect Wi-Fi daily at 06:00
+To restore the stock reading interface, run `mntroot rw`, move `disable-kindle-services.conf` and `kindle-calendar.conf` out of `/etc/upstart/`, run `mntroot ro`, and reboot the Kindle.
 
-Copy [restart-wifi.sh](deploy/scripts/restart-wifi.sh) to the path specified in [restart-wifi.cron](deploy/crontab/restart-wifi.cron). The script briefly disconnects Wi-Fi and waits up to 30 seconds for it to reconnect. Use USB SSH if you run `/bin/sh /mnt/us/restart-wifi.sh` to try it immediately.
+### Scheduled Wi-Fi reconnect (optional)
+
+On the author’s Kindle, Wi-Fi drops after about 5 to 12 days of uptime and fails to reconnect on its own. If your device does the same, you can schedule a reconnect.
+
+Copy [restart-wifi.sh](deploy/scripts/restart-wifi.sh) to `/mnt/us/restart-wifi.sh` and add the [example cron entry](deploy/crontab/restart-wifi.cron) to the Kindle’s root crontab. The example runs daily at 06:00 in the Kindle’s system time, provided the device is awake. Use USB SSH when testing the script manually because it briefly disconnects Wi-Fi.
 
 ```sh
 cp /mnt/us/kindle-calendar/deploy/scripts/restart-wifi.sh /mnt/us/restart-wifi.sh
-ps | grep '[c]rond'
+mntroot rw
 ```
 
-Check that `crond` is running and use the root crontab in its configured `-c` directory, commonly `/etc/crontab` on Kindle. If that is the directory in use, run `mntroot rw`, edit `/etc/crontab/root` (for example with `vi`), and add the following line once. Keep the other entries and run `mntroot ro` after saving. [BusyBox cron options](https://busybox.net/downloads/BusyBox.html#crond) · [Kindle crontab example](https://www.mobileread.com/forums/showthread.php?t=179201)
+Append the following line to the root crontab, usually at `/etc/crontab/root`.
 
 ```cron
 0 6 * * * /bin/sh /mnt/us/restart-wifi.sh
 ```
 
-Cron uses the Kindle's system time and needs the Kindle to be awake at 06:00. If the daemon has yet to reload the edited crontab, it will read it on the next normal restart. To disable the schedule, remove just the line you added.
+After saving, run `mntroot ro` to mount the system partition read-only again.
 
-## Calendar modes
+## Settings
 
-Choose a source under **Settings → Calendar**. On first launch the app selects Remote if its configuration is valid and Local otherwise. It remembers your selection through restarts and network outages.
+Use **Settings → Hardware** to adjust the front light, PagePress pressure, and E Ink refresh waveform. Changes apply immediately across the app.
 
-- **Local** uses the system clock for the time, date, and monthly calendar. Choose a 12- or 24-hour clock, start the week on Monday or Sunday, and use the device time zone or a fixed UTC offset. The offset affects only the local calendar. The app leaves the system clock unchanged.
-- **Remote** displays calendars, sensor charts, and temporary images from your server. Tap a sensor row marked `›` to see its chart. Tap **Calendar** in the bottom bar to return home. PagePress cycles through views in server order, even on images without touch targets.
+- `GC16` is the default and works well for grayscale calendars and sensor charts.
+- `GL16` works well for text on white backgrounds and may leave more ghosting.
+- `DU` refreshes quickly in black and white and may lose grayscale detail in calendar images.
 
-Tap **QWeather** or the adjacent info icon at the bottom left of the weather panel to view data sources and notices. The app caches these with the weather for offline access. Tap **Close** or outside the dialog to dismiss it.
+Partial refreshes and waveforms other than `GC16` can leave ghosting. Set the full refresh interval to **Off**, 10 minutes, 30 minutes, or 1, 2, 4, 12, or 24 hours. The default is one hour. When the interval ends, the app refreshes the entire current page with `GC16` if the display has updated during that interval. The screen flashes briefly.
 
-## Remote sync
+The first calendar frame on Kindle uses a full-screen `GC16` refresh.
 
-The app sends a GET request to `/api/display/v1/calendar` under the configured base URL. The main view includes `sensor_links=1`, while sensor views specify `view`. Both include battery level (`batt`) and charging status (`charge`).
+The **Device** page shows the Wi-Fi connection status. Kindle manages the connection. To shut down or restart the Kindle, tap **Power off** or **Reboot** on the **Device** page and confirm.
 
-A configured key adds `Authorization: Bearer <client_key>`. Leaving the key empty or omitting it removes only that header. An invalid key or a rejected request never triggers an anonymous retry.
+The app reads `calendar.conf` and stores the selected source, each mode’s preferences, and hardware settings in `prefs.dat`. It leaves the legacy `settings.conf` file untouched.
 
-Remote sync runs every 60 seconds by default. Choose an interval from 15 seconds to 24 hours under **Settings → Calendar**, or tap **Sync now** in Settings or Device. The startup option `--interval SECONDS` applies until you save an interval.
+## Local tools
 
-Each sync has a 30-second timeout and an 8 MiB limit on the PNG after transfer decoding. On disconnection, the app hides the old image and its touch targets and shows **Network disconnected**. Other errors include **Server unavailable** and **Authentication failed**. Tap **Retry** to try immediately. Repeated failures double the retry interval up to the greater of 30 minutes and the selected interval. A successful sync restores the normal interval and display even if the image is unchanged.
-
-The app stores the main image in `calendar.png`, sensor images in `calendar.sensor-*.png`, and view order in `calendar.views`. Temporary images use a separate cache. When they expire, the selected view returns. Every successful sync updates the Unix timestamp in `calendar.last-sync`. Device shows it to the second in the app process’s time zone.
-
-## Hardware and preferences
-
-**Settings → Hardware** applies front light, PagePress pressure, and waveform changes immediately across the app.
-
-| Waveform | Use |
-| --- | --- |
-| `GC16` | Default grayscale mode for calendars and charts |
-| `GL16` | Text on white backgrounds, with more potential for ghosting |
-| `DU` | Fast black and white refreshes that can lose gray detail |
-
-Partial refreshes and other waveforms can leave ghost images. Schedule a full refresh every 10 or 30 minutes or every 1, 2, 4, 12, or 24 hours. The default is one hour. Select **Off** to disable it. If the screen has refreshed during the interval, the app performs a full `GC16` refresh with a brief flash.
-
-The Kindle app draws its first frame with a full `GC16` refresh.
-
-Device shows Wi-Fi status. The Kindle manages connectivity.
-
-On Kindle, choose **Power off** or **Reboot** on the **Device** page, then confirm the action. Both controls are disabled while the app checks for or installs an update.
-
-The app reads `calendar.conf` without modifying it. It saves the source selection, preferences for each mode, and hardware settings in `prefs.dat`. It ignores the legacy `settings.conf` file and leaves it in place.
-
-## Tools
-
-### Stopwatch and countdown
-
-Both work offline. Tap **Start**, **Pause**, or **Reset**. The next-page button starts or pauses the timer and the previous-page button resets it.
-
-The countdown defaults to five minutes. While paused, tap the time or **Set duration**, select hours, minutes, or seconds, enter digits, and tap **Apply**. The desktop preview also accepts number keys, Tab to change fields, and Enter to confirm.
-
-Timers keep running across pages until the app exits. When the countdown ends, the screen flashes three times. Either PagePress button stops the flashing. Tap **Timer done** in the bottom bar to reopen the countdown.
-
-### QR cards
-
-Open **QR Cards → Add card** to create up to six custom cards. Enter a title, a URL or short text, and an optional note. Tap **Save card** to display the code with its title and note. To remove a card, open **Edit card → Delete card** and confirm. Cards persist in `qr-cards.conf`.
-
-**Guest Wi-Fi** generates a QR code locally for WPA, WPA2, or open networks. Enter the network name and password, then tap **Save Wi-Fi card**. The card displays the SSID and full password for manual entry. The Kindle stores them in plain text in `wifi-card.conf`. Both card editors support printable ASCII. Use **Caps** for case and **Symbols** for punctuation.
-
-### Local terminal
-
-Open a separate `/bin/sh` session on the device without a network connection or SSH. Type a command and press Enter. **History − / +** recalls commands, **PgUp / PgDn** or PagePress scrolls output, and **Ctrl+C** interrupts the foreground command.
-
-The terminal accepts line input and displays printable ASCII. Full-screen editors are unsupported. Leaving the terminal or going two minutes without user input closes the session and clears the app’s input, history, and output. Continuous output does not extend the timeout. Changes made by commands persist.
-
-### Clean
-
-Tap **Clean** at the bottom of Tools to alternate black and white screens. Press either PagePress button to stop and return to Tools.
+- **Stopwatch** and **Countdown** work offline. Tap **Start**, **Pause**, or **Reset**. The PagePress next-page button starts or pauses the timer, and the previous-page button resets it. The countdown defaults to five minutes. When paused, tap the time or **Set duration**, select hours, minutes, or seconds, enter a value on the on-screen keypad, and tap **Apply**. The desktop preview also supports number keys, `Tab` to switch fields, and `Enter` to confirm. Timers keep running across pages for the life of the app process. When the countdown finishes, the screen flashes black and white three times. Either PagePress button stops the flashes early. Tap **Timer done** in the bottom bar to reopen the countdown.
+- **QR Cards** includes **Guest Wi-Fi** and **Add card**. Add up to six custom cards, each with a title, a URL or short text, and an optional note. Tap **Save card** to display the QR code with its title and note. To remove a custom card, open **Edit card**, tap **Delete card**, and confirm. The app returns to the card list. It saves custom cards in `qr-cards.conf` in the app directory and reloads them on restart.
+- **Guest Wi-Fi** generates a QR code locally for WPA, WPA2, and open networks. Enter the network name and password on the on-screen keyboard, then tap **Save Wi-Fi card**. The card displays the SSID and full password for manual entry. The Kindle stores the information in plain text in `wifi-card.conf`. Both card editors support printable ASCII. Use **Caps** to switch case and **Symbols** to open the symbol keyboard.
+- **Local Terminal** opens a separate `/bin/sh` session on the Kindle and works offline. It opens without a password by default and inherits the privileges of `kv-app`. Commands run as root when the app runs as root. On a shared device, set an app password under **Settings → Security**. Enter commands on the on-screen keyboard and press Enter to run them. **History − / +** recalls commands, **PgUp / PgDn** or PagePress scrolls the output, and **Ctrl+C** interrupts the foreground command. The terminal accepts line input and displays printable ASCII. It supports ordinary shell commands and has no full-screen editor support. Leaving the terminal or going two minutes without user input closes the session and clears its input, history, and output from the app. Continuous output has no effect on the idle timeout. Changes made by commands persist.
+- **Clean** appears at the bottom of the **Tools** list. Tap it to alternate between black and white screens. Press either PagePress button to stop and return to **Tools**.
 
 ## App password
 
-Enter the same password twice under **Settings → Security**. You can still browse settings freely. The first change requires authentication. Leaving Settings or staying idle for two minutes locks it again. Changing or removing a password requires the current password. Each terminal session requires separate authentication.
+Enter the same password twice under **Settings → Security** to enable protection. You can still browse the settings, and the app asks for the password before the first change. Leaving **Settings** or going idle for two minutes locks it again. Changing or removing the password requires the current password. With a password set, each terminal session requires separate authentication.
 
-Passwords accept 1–64 printable ASCII characters. The app stores a salted Argon2id verifier in `auth.dat`. To reset a forgotten password or recover from a damaged file, delete `auth.dat` over USB and restart the app. Your preferences in `prefs.dat` remain intact. Anyone with USB write access can perform this reset. The password does not encrypt QR cards.
+Passwords accept 1 to 64 printable ASCII characters. The app stores an Argon2id verifier with a random salt in `auth.dat`. To reset a forgotten password or recover from a damaged file, delete `auth.dat` from the app directory over USB and restart the app. Your preferences in `prefs.dat` are preserved. Anyone with USB write access can use this reset to open the terminal. QR cards remain unencrypted.
+
+## On-device checklist
+
+- Once the Remote calendar is loaded, use PagePress to turn pages in both directions on **Calendar**. Tap the bottom tabs to open **Device** and **Settings**, and confirm the buttons leave the selected tab unchanged.
+- Disconnect from the network in Remote mode and tap a former sensor target. Confirm that the old chart stays closed. Reconnect and tap **Retry**. The calendar should reappear even if the server image is unchanged. On temporary images, only the bottom tabs should respond to touch.
+- In Local mode, check the clock and date offline, across midnight, and after waking the Kindle. Check that the last row of a six-row month clears the navigation bar. Toggle weather and time formats to check for ghosting after partial refreshes.
+- Stop **Clean** with each PagePress button and confirm that you return to **Tools**. Check that both timers still respond to PagePress.
+- Run `id`, `pwd`, and `tty` in the terminal to check privileges, the working directory, and the separate terminal. Interrupt `sleep 30` with **Ctrl+C**. Check that the session closes when you leave, reach the idle timeout, or run `exit`. With a password set, confirm that canceling or entering an incorrect password leaves the shell closed.
+- Check battery temperature in degrees Celsius and 1-, 5-, and 15-minute load averages on **Device**. Unavailable readings show **Unknown**.
+- Adjust the front light with **−** and **+** in **Settings**. Level `0` is the Voyage’s lowest factory setting. **Light / Medium / Firm** map to pressure levels `0 / 1 / 2`. The app saves settings it can read back and restores them on startup.
+- Change the sync interval in **Settings** and check that it applies to the next automatic image fetch.
+- Switch the waveform in **Settings** and check that the selection updates immediately. Inspect **Calendar**, **Device**, and **Settings**, then confirm that the setting persists after a restart.
+- If touch coordinates are offset, add `--trace-touch` to the startup command and tap the top-left and bottom-right corners. Check the coordinates in the terminal and adjust them with `--touch-rotate 90`, `--touch-flip-x`, or `--touch-flip-y`. The app detects the buttons and touchscreen by device name. To specify the input nodes, use `--keys /dev/input/event2 --touch /dev/input/event1`.
 
 ## Build from source
 
-Use Zig 0.15.2. From the repository root, run `make arm` or the following command.
+Use Zig 0.15.2. From the repository root, run `make arm` or `zig build --prefix dist/arm` to produce `dist/arm/bin/kv-app`. The static ARM binary targets the Voyage’s Cortex-A9 and Linux 3.0.35. The app uses Kindle’s `lipc-*` utilities to read and set device properties and `eips` to refresh the display. A background process runs the same executable for calendar sync.
 
-```sh
-zig build --prefix dist/arm
-```
+The app uses DejaVu Sans glyphs. The glyphs and their license ship in `latin.bin`, so regular builds need no installed fonts or Python. To regenerate the glyphs, see [make-font.py](tools/make-font.py).
 
-The output at `dist/arm/bin/kv-app` is a static ARM executable for the Voyage’s Cortex-A9 and Linux 3.0.35. It uses Kindle’s `lipc-*` utilities for device properties and `eips` for display refreshes. A background process runs the same executable for calendar sync.
-
-### Bundled assets
-
-The DejaVu Sans glyphs and their license ship in `latin.bin`. Normal builds need neither Python nor installed fonts. See [make-font.py](tools/make-font.py) to regenerate the glyphs.
-
-Weather icons come from [QWeather Icons v1.8.0](https://github.com/qwd/Icons/releases/tag/v1.8.0) ([MIT](licenses/LICENSE.QWeather-Icons)). Sunrise, sunset, and location icons come from [Bootstrap Icons v1.13.1](https://github.com/twbs/icons/releases/tag/v1.13.1) ([MIT](licenses/LICENSE.Bootstrap-Icons)). The app embeds the icons and licenses from `weather-icons.bin`. Only regeneration requires Node.js, Sharp, and both icon collections. See [make-weather-icons.cjs](tools/make-weather-icons.cjs).
+Weather icons come from [QWeather Icons v1.8.0](https://github.com/qwd/Icons/releases/tag/v1.8.0) ([MIT License](licenses/LICENSE.QWeather-Icons)). Sunrise, sunset, and location icons come from [Bootstrap Icons v1.13.1](https://github.com/twbs/icons/releases/tag/v1.13.1) ([MIT License](licenses/LICENSE.Bootstrap-Icons)). The app embeds the icons and licenses from `weather-icons.bin`, so they are available during builds and at runtime. To regenerate the icon atlas, follow [make-weather-icons.cjs](tools/make-weather-icons.cjs) to set up Node.js, Sharp, and the two source icon collections.
 
 ### Linux desktop preview
 
-Use an X11 or XWayland session with X11 and libpng development libraries discoverable through `pkg-config`. Run the following from the project root.
+Use an X11 or XWayland session with the X11 and libpng development libraries available through `pkg-config`. From the repository root, run the following command.
 
 ```sh
 make run
 ```
 
-- `make` or `make desktop` builds `dist/desktop/bin/kv-app-desktop` without starting it.
-- `make run` uses `~/kv-app-preview` by default. Override it with `make run DATA_DIR=/path/to/kv-data`. Set `ZIG=/path/to/zig` to choose a compiler or `ZIGFLAGS` to pass additional options.
-- Create an empty `calendar.conf` in the preview directory for Local. Configure a server for Remote. The cache is specific to each service. An image without a matching `calendar.source` triggers a fresh sync.
+`make` or `make desktop` builds `dist/desktop/bin/kv-app-desktop`. `make run` uses `~/kv-app-preview` by default. To use a different data directory, run `make run DATA_DIR=/path/to/kv-data`. Set `ZIG=/path/to/zig` to choose a Zig executable or `ZIGFLAGS` to pass extra build flags.
 
-Resize the window as needed. Use a left click or a tap mapped to the primary mouse button. Turn pages with Left/Right or Page Up/Page Down. Press Esc to exit. The preview shows the same calendar, charts, and navigation. Front light and PagePress pressure controls require a Kindle. **Terminal commands run on the Linux host.**
+Leave an empty `calendar.conf` in a new preview directory to try Local mode. Add a remote service configuration to use Remote mode. The app caches images by service and fetches them again if `calendar.source` is missing or does not match. The desktop terminal executes commands on the Linux host running the preview.
 
-## On-device checklist
-
-- In Remote, use PagePress in both directions. On Device and Settings, verify that the buttons leave the selected tab unchanged.
-- Disconnect Wi-Fi and tap a former sensor target. Confirm that the old chart stays closed. Reconnect and tap **Retry**. The calendar should return even if unchanged. Only the bottom tabs should respond on temporary images.
-- In Local, check the clock and date offline, across midnight, and after wake. Check the last row of a six-week month against the navigation bar. Toggle weather and clock formats to check for ghosting.
-- Stop **Clean** with each PagePress button. Verify both timers still respond to PagePress.
-- Run `id`, `pwd`, and `tty` in the terminal to check privileges, working directory, and terminal allocation. Interrupt `sleep 30` with Ctrl+C. Verify session cleanup after leaving, timing out, or entering `exit`. With a password set, canceling or entering a wrong password should leave the shell closed.
-- Check battery temperature in °C and 1-, 5-, and 15-minute load averages on Device. Unavailable readings show **Unknown**.
-- Adjust the front light with **−** and **+**. Level 0 is the Voyage’s lowest factory setting. **Light / Medium / Firm** map to pressure levels 0 / 1 / 2. Confirm that settings read back successfully persist across restarts.
-- Change the sync interval and check the next automatic fetch. Switch waveforms, inspect Calendar, Device, and Settings, and verify persistence after restarting.
-- For misaligned touch input, start with `--trace-touch` and tap the upper-left and lower-right corners. Inspect the coordinates and adjust with `--touch-rotate 90`, `--touch-flip-x`, or `--touch-flip-y`. The app detects devices by name. Override the input nodes if needed with `--keys /dev/input/event2 --touch /dev/input/event1`.
-
-## Repository layout
-
-| Directory | Contents |
-| --- | --- |
-| [src/](src/) | C interface, device support, and tools, plus Zig networking, configuration, and storage |
-| [assets/](assets/) | Embedded glyphs and icons |
-| [tools/](tools/) | Font and icon generators |
-| [deploy/](deploy/) | Optional Upstart jobs, cron entry, and device scripts |
-| [licenses/](licenses/) | Third-party icon licenses |
-| [.github/workflows/](.github/workflows/) | Firmware releases |
+Resize the window as needed. Use a left mouse click or a single-finger tap mapped to the primary button. Turn pages with the Left and Right arrow keys or Page Up and Page Down. Press Esc to exit. The desktop preview shows the same calendar, charts, and bottom bar. Front light and PagePress pressure controls require a Kindle.
 
 ## License
 
-The project code is available under the [MIT License](LICENSE). DejaVu Sans and the two third-party icon collections retain their [original licenses](#bundled-assets).
+The project code uses the [MIT License](LICENSE). DejaVu Sans glyphs and the two third-party icon collections retain their own licenses. See [Build from source](#build-from-source) for details.
+
+The Kindle binary statically links musl and includes Zig compiler runtime code. The release ZIP includes their license notices. [musl copyright and licenses](licenses/LICENSE.musl) · [Zig license](licenses/LICENSE.Zig)

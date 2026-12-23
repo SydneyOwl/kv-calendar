@@ -2,39 +2,88 @@
 
 [English](README.md) · **简体中文**
 
-把 Kindle Voyage 用作电子墨水桌面日历。离线可看时间和月历，也可以接入和风天气，或从自己的 HTTPS 服务拉取日历图片。需要能在设备上运行本机程序，并访问触屏、PagePress 和电子墨水屏。
+本项目旨在将您闲置的 Kindle Voyage 变作一台电子墨水桌面日历！您可以使用我们内置的日历模板，或从自己的 HTTPS 服务拉取日历图片!
 
-[在 Kindle 上试跑](#在-kindle-上试跑) · [开机部署](#已越狱-kindle-的开机部署) · [配置样例](calendar.conf.example) · [从源码构建](#从源码构建) · [发布固件](docs/releases.md) · [免责声明](#免责声明)
+在 Kindle 上运行 `kv-app` 需要**已越狱的 Kindle Voyage**。请保留可以进入 root shell 的稳定 SSH 连接，推荐使用 [USB SSH（USBNetwork）](https://wiki.mobileread.com/wiki/USBNetwork)，方便安装和开机部署后的排查。
+
+笔者所用设备为 **Kindle Voyage（第 7 代）**，固件版本 **5.12.2**。
+
+<p align="center">
+  <a href="docs/images/kindle-calendar.jpg"><img src="docs/images/kindle-calendar.jpg" alt="Kindle Voyage 的本地日历和天气实拍" height="330"></a>
+  <a href="docs/images/kindle-device.jpg"><img src="docs/images/kindle-device.jpg" alt="Kindle Voyage 的设备信息和电源按钮实拍" height="330"></a>
+  <a href="docs/images/kindle-tools.jpg"><img src="docs/images/kindle-tools.jpg" alt="Kindle Voyage 的秒表、倒计时和其他工具实拍" height="330"></a>
+</p>
+
+> [!IMPORTANT]
+> + 本项目是面向 Kindle Voyage 的独立第三方应用。软件按现状提供，保证和责任限制见 [MIT 许可](LICENSE)。
+> + 在已越狱的 Kindle 上安装软件或修改系统任务，可能导致设备运行异常、原厂功能（包括自动更新）停用或数据丢失。修改系统前请先备份设备数据，并保留可用的恢复途径。以 root 权限运行可选部署脚本前，请先阅读脚本内容。
+> + 可选天气数据适用服务提供方的条款和计费规则。[和风天气服务条款](https://dev.qweather.com/docs/terms/) · [和风天气定价](https://dev.qweather.com/docs/finance/pricing/)
 
 ## 日历模式
 
-在 **Settings → Calendar** 切换日历来源。首次启动时，Remote 配置有效就选 Remote，否则选 Local。支持匿名访问的服务只需填写有效的 HTTPS 根地址。手动选择后会记住该来源，断网不会自动切换。
+您可以在 **Settings → Calendar → Calendar source** 选择 **Local** 或 **Remote**。
+首次启动时，如果 `calendar.conf` 里的远程配置格式有效，应用默认选 Remote，其余情况默认选 Local。
+手动选定的模式会保存。编辑配置后，可以再点一次当前模式来重新读取配置。
 
-- **Local** 直接读系统时间，显示时钟、日期和月历。可选 12 或 24 小时制、周一或周日开头，以及设备时区或固定 UTC 偏移。偏移只影响本地日历。应用不校准系统时钟。
-- **Remote** 显示兼容服务生成的日历、传感器图表和临时图片。点带 `›` 的传感器行查看曲线，点底部 Calendar 回首页。PagePress 侧键按服务器提供的页面顺序循环翻页，没有点击区域也可翻页。
+![Settings 中切换本地和远程日历的界面](docs/images/local-remote.png)
 
-Local 显示天气时，点天气区左下角的 **QWeather** 或旁边的信息图标，即可查看当前天气数据的来源和声明。来源随天气一起缓存，断网时也能查看。点 **Close** 或弹窗外的空白处即可收起。
+### 本地模式（Local）
 
-**本机终端默认免密。** 如果设备由多人使用，建议先到 **Settings → Security** 设置应用密码。终端继承应用权限。若 `kv-app` 以 root 运行，持有设备的人就能以 root 身份执行命令。
+此模式下Kindle根据系统时间在设备上绘制时钟、日期和月历。只看日历时，在应用目录保留一个可读的空 `calendar.conf` 即可。时间格式、时区和一周起始日可在 **Settings → Calendar** 调整。
 
-## 免责声明
+**天气是可选项。** 要显示和风天气，请前往[和风天气](https://dev.qweather.com)申请apikey,并在同一个 `calendar.conf` 里填写以下三项。
 
-本项目是面向 Kindle Voyage 的独立第三方应用。软件按现状提供，保证和责任限制见 [MIT 许可](LICENSE)。
+```ini
+api_host=weather.example.com
+api_key=your_qweather_api_key
+location=116.41,39.92
+```
 
-在已越狱的 Kindle 上安装软件或修改系统任务，可能导致设备运行异常、原厂功能（包括自动更新）停用或数据丢失。修改系统前请先备份设备数据，并保留可用的恢复途径。以 root 权限运行可选部署脚本前，请先阅读脚本内容。
+将 `api_host` 和 `api_key` 换成和风天气控制台提供的主机名和 API Key。
+`api_host` 只填主机名，`location` 使用十进制度，按经度、纬度排序。客户端请求时将坐标保留两位小数。
+配置后，在 Local 模式的 **Settings → Calendar → Enable weather** 选择 **On**。
+同页可以选择温标，更新间隔可设为 15、30、60 或 120 分钟，默认为 30 分钟。
 
-可选天气数据适用服务提供方的条款和计费规则。[和风天气服务条款](https://dev.qweather.com/docs/terms/) · [和风天气定价](https://dev.qweather.com/docs/finance/pricing/)
+启用天气后，应用会按缓存状态请求以下和风天气接口。
 
-## 在 Kindle 上试跑
+| 接口 | 用途 | 请求时机 |
+| --- | --- | --- |
+| `/weather/v1/current` | 实时温度、体感、湿度和风况 | 每轮天气更新 |
+| `/weather/v1/hourly` | 逐小时预报，用于计算未来 12 小时的降雨概率 | 缓存满 1 小时或暂无缓存 |
+| `/weather/v1/daily` | 当天最高和最低温、日出及日落 | 缓存满 6 小时，或缺少当天的预报 |
+| `/airquality/v1/current` | 实时空气质量指数 AQI | 缓存满 1 小时或暂无缓存 |
+
+四个接口都属于和风天气的「天气和基础服务」，合计计入每个自然月前 **50,000 次**的免费额度。单台 Kindle 全天运行、按默认 30 分钟更新且缓存正常时，预计约 **100 次／天、3,000 次／30 天**。关闭天气后，本地日历的天气请求量为 0。[和风天气定价](https://dev.qweather.com/docs/finance/pricing/#天气和基础服务) · [控制台数据统计](https://console.qweather.com/statistic) · [API Key 用量限制](https://dev.qweather.com/docs/configuration/authentication/)
+
+### 远程模式（Remote）
+
+此模式针对希望自己定制日历页面的用户。
+
+此模式下，您自己的服务器负责生成图片，Kindle 定期下载并在 Calendar 页显示。
+您可以自己实现服务，用任何方式生成画面。下图示范服务器返回一张照片时的显示效果。
+
+<p align="center">
+  <a href="docs/images/kindle-remote.jpg"><img src="docs/images/kindle-remote.jpg" alt="Kindle Voyage 在远程模式下显示服务器返回的照片" height="370"></a>
+</p>
+
+从一张静态 PNG 开始部署，或为首页加上可点击的传感器图表入口，参见[自建远程日历服务](docs/remote-calendar.md)。
+
+## 在 Kindle 上运行
+
+> [!IMPORTANT]
+> + 以下步骤仅适用于已越狱、可以通过 SSH 进入 root shell 的 Kindle Voyage。
+> + 安装前先实际连接一次，确认能进入 root shell，并保留稳定的 SSH 入口。推荐用 USB SSH，这样即使 Kindle 的 Wi-Fi 中断，也可以通过 USB 重新连接设备。
+> + **本机终端（Local Terminal）默认免密。** 按下文以 root 权限启动日历后，使用本机终端的人可以执行 root 命令。与他人共用设备前，请先在 **Settings → Security** 设置应用密码。
+
+### 试跑一下！
 
 1. 从 GitHub Releases 下载并解压 `kindle-voyage-calendar-<版本>.zip`，或使用自己编译的 `dist/arm/bin/kv-app`。将 `kv-app` 和 [calendar.conf.example](calendar.conf.example) 放到 Kindle 的 `/mnt/us/kindle-calendar/`。
-2. 将样例复制为 `calendar.conf`。纯离线可用可读的空文件。按需要填写以下配置，等号后直接写值，不加引号。已填写的文件只保留在设备上。
+2. 将样例 `calendar.conf.example` 复制为 `calendar.conf`。纯离线可用可读的空文件。按需要填写以下配置，等号后直接写值，不加引号。已填写的文件只保留在设备上。
 
-   - Remote 的 `url` 填写服务的 HTTPS 根地址。远程服务需自行提供，接口见[远程同步](#远程同步)。需要认证时填写服务端签发的 `client_key` 原文，不带 `Bearer`。如果兼容服务允许匿名访问，可将 `client_key` 留空或省略。若系统缺少根证书，可在应用目录放置可信 PEM 文件，并指定 `ca_file=ca.pem`。
-   - Local 天气使用和风天气控制台的 `api_host`（只填主机名）、`api_key` 和 `location`（只接受十进制度坐标，顺序为经度,纬度，例如 `location=116.41,39.92`）。请求时坐标取两位小数。配置不全或关闭天气时只显示时钟和月历。天气间隔可选 15、30、60、120 分钟，默认 30 分钟。每轮会请求多个接口，选择间隔时请留意[和风天气定价](https://dev.qweather.com/docs/finance/pricing/)和 [API Key 用量限制](https://dev.qweather.com/docs/configuration/authentication/)。
-   - 升级时手动替换 `kv-app` 即可。OTA 仍在测试中，公开版不编译此模块，暂不提供使用说明。
+   - 天气和自建图片服务的配置示例见[日历模式](#日历模式)。
+   - 升级时先退出日历，用新版安装包中的 `kv-app` 替换旧文件，再启动日历。
 
-3. 如果设备有其他定时刷屏任务，先暂停它们，再通过 SSH 手动启动。
+3. 如果设备有其他定时刷屏任务请先暂停。
 
    ```sh
    cd /mnt/us/kindle-calendar
@@ -48,54 +97,49 @@ Kindle 版默认带守护进程。应用崩溃或异常退出后，等 5 秒自�
 
 ## 已越狱 Kindle 的开机部署
 
-以下选项可按需启用，适用于已越狱、可以通过 SSH 进入 root shell 的 Kindle Voyage。先按[手动试跑](#在-kindle-上试跑)确认日历正常，再按 `Ctrl+C` 退出。把仓库的 `deploy/` 文件夹复制到 `/mnt/us/kindle-calendar/deploy/`，保留 LF 换行。下面的命令都在 Kindle 的 root shell 中执行。[USBNetwork 安装说明](https://wiki.mobileread.com/wiki/USBNetwork)
+先[手动试跑](#试跑一下)，确认日历能正常显示，再按 `Ctrl+C` 退出。开机部署和排查时建议通过 USB SSH 连接 Kindle。
 
 ### 开机启动专用日历屏
 
-开机部署需要同时安装两个 Upstart 任务，并保留可用的 USB SSH。`kindle-calendar` 开始启动时，Upstart 会先运行[停服务任务](deploy/disable-kindle-services.conf)，等它的 `pre-start` 执行完再继续。这一步会运行 [disable-kindle-services.sh](deploy/scripts/disable-kindle-services.sh)。脚本先等 15 秒，再阻止屏保、停止原厂界面和包括 `otaupd` 在内的部分后台服务，并启用 PagePress。[Upstart 启动顺序说明](https://manpages.debian.org/wheezy/upstart/starting.7.en.html)
+开机后，Kindle 会先关闭屏保，停止原厂界面和部分后台服务（包括系统自动更新），启用 PagePress，再启动日历。
 
-[kindle-calendar.conf](deploy/kindle-calendar.conf) 要求停服务任务达到 `start/running` 状态，再等 `kv-app` 可执行、`calendar.conf` 可读，最多等约 60 秒。两个文件就绪后启动日历。Voyage 的 Upstart 配置放在 `/etc/upstart/`。[Voyage 自启动参考](https://www.mobileread.com/forums/showthread.php?t=359367)
+1. 把安装包或仓库里的 `deploy/` 文件夹原样复制到 Kindle 的 `/mnt/us/kindle-calendar/`，使里面的文件位于 `/mnt/us/kindle-calendar/deploy/`。
+2. 在 Kindle 的 root shell 执行下面整段命令。它会安装保持日历常亮的脚本和两个开机任务，完成后把系统分区恢复为只读。
 
-```sh
-cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
-chmod +x /mnt/us/disable-kindle-services.sh
-mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf \
-    /mnt/us/kindle-calendar/deploy/kindle-calendar.conf /etc/upstart/
-mntroot ro
-```
+   ```sh
+   cp /mnt/us/kindle-calendar/deploy/scripts/disable-kindle-services.sh /mnt/us/disable-kindle-services.sh
+   chmod +x /mnt/us/disable-kindle-services.sh
+   mntroot rw && cp /mnt/us/kindle-calendar/deploy/disable-kindle-services.conf \
+       /mnt/us/kindle-calendar/deploy/kindle-calendar.conf /etc/upstart/
+   mntroot ro
+   ```
 
-安装或更新时一起替换两个 Upstart 配置和脚本，然后重启 Kindle。可通过 `/tmp/disable-kindle-services.log` 和 `/tmp/kindle-calendar.log` 查看启动进度。停服务脚本退出后，`status disable-kindle-services` 显示 `start/running`，此时没有常驻进程。同一次开机里重启日历会复用这个状态。脚本退出码记录在 `/tmp/disable-kindle-services.log`。可用 `stop kindle-calendar` 停止本次日历运行。[Upstart 命令参考](https://manpages.debian.org/wheezy/upstart/initctl.8.en.html)
+3. 重启 Kindle，等日历自动显示。更新开机部署时，也按这三步一起替换脚本和两个任务配置。
 
-要恢复原厂阅读界面，临时将系统分区挂载为可写，把两个 Upstart 配置移出 `/etc/upstart/`，恢复只读后重启 Kindle。
+如果日历没出现，可用 SSH 查看 `/tmp/kindle-calendar.log` 和 `/tmp/disable-kindle-services.log`。要暂时退出日历，可运行 `stop kindle-calendar`。
 
-### 每天 06:00 重连 Wi-Fi
+要恢复原厂阅读界面，运行 `mntroot rw`，把 `disable-kindle-services.conf` 和 `kindle-calendar.conf` 移出 `/etc/upstart/`，再运行 `mntroot ro` 并重启 Kindle。
 
-把 [restart-wifi.sh](deploy/scripts/restart-wifi.sh) 复制到 [restart-wifi.cron](deploy/crontab/restart-wifi.cron) 中指定的路径。脚本会短暂断开 Wi-Fi，并等待最多 30 秒确认连回。如果要用 `/bin/sh /mnt/us/restart-wifi.sh` 立即试跑，请用 USB SSH，以免 Wi-Fi 断开时丢失会话。
+### 定时重连 Wi-Fi（可选）
+
+笔者的 Kindle 在连续开机约 5 到 12 天后 Wi-Fi 会掉线且无法自动恢复。如果您的设备也有类似问题，可以用脚本定时重连。
+
+把 [restart-wifi.sh](deploy/scripts/restart-wifi.sh) 放到 `/mnt/us/restart-wifi.sh`，再把[示例定时条目](deploy/crontab/restart-wifi.cron)加入 Kindle 的 root 定时任务。示例在每天 06:00（Kindle 系统时间）运行，设备当时需要处于唤醒状态。手动测试时请使用 USB SSH，因为脚本会短暂断开 Wi-Fi。
 
 ```sh
 cp /mnt/us/kindle-calendar/deploy/scripts/restart-wifi.sh /mnt/us/restart-wifi.sh
-ps | grep '[c]rond'
+mntroot rw
 ```
 
-确认 `crond` 在运行，并按进程的 `-c` 参数找到它使用的定时任务目录。Kindle 常见路径是 `/etc/crontab`。确认后执行 `mntroot rw`，用 `vi` 等编辑器打开 `/etc/crontab/root`，在文件末尾添加下面一行。保留原有条目，保存后执行 `mntroot ro`。[BusyBox cron 参数说明](https://busybox.net/downloads/BusyBox.html#crond) · [Kindle 定时任务示例](https://www.mobileread.com/forums/showthread.php?t=179201)
+在 Kindle 的 root 定时表末尾添加下面这一行。定时表通常位于 `/etc/crontab/root`。
 
 ```cron
 0 6 * * * /bin/sh /mnt/us/restart-wifi.sh
 ```
 
-定时任务按 Kindle 系统时间执行，设备需要在 06:00 处于唤醒状态。如果 `crond` 尚未重读修改后的定时表，下次正常重启会载入。要取消定时重连，删掉刚添加的这一行。
+保存后运行 `mntroot ro`，把系统分区恢复为只读。
 
-## 远程同步
-
-客户端在 `url` 后拼接 `/api/display/v1/calendar`，用 GET 拉取图片。首页带 `sensor_links=1`，传感器页带 `view`，两者都附带电量 `batt` 和充电状态 `charge`。填写 `client_key` 时发送 `Authorization: Bearer <client_key>`，留空或省略时只去掉该请求头。非空凭据格式错误或服务端拒绝认证时，客户端不会自动改用匿名请求。
-
-Remote 默认每 60 秒后台同步。可在 **Settings → Calendar** 选择 15 秒到 24 小时的预设间隔，或在设置页和设备页点 `Sync now`。`--interval SECONDS` 可以指定尚未保存间隔时的启动默认值。
-
-单次同步限时 30 秒，解压后的 PNG 上限为 8 MiB。确认断网时显示 `Network disconnected`，隐藏旧图和它的触控区。服务不可达时显示 `Server unavailable`，认证失败时显示 `Authentication failed`。点 `Retry` 可立即重试。连续失败时自动重试间隔逐次翻倍，上限取 30 分钟与所选间隔的较大值。成功后恢复原间隔，即使图片未变也会恢复显示。
-
-`calendar.png` 和 `calendar.sensor-*.png` 分别保存首页和传感器页的图片，`calendar.views` 保存服务器提供的视图顺序。新版服务端的临时图片队列用独立缓存，图片到期后回到当前选中的页面。`calendar.last-sync` 每次同步成功时记录 Unix 时间戳，即使图片内容未变。设备页按 Kindle 上 KV 进程的时区显示该时间，精确到秒。
-
-## 硬件与偏好
+## 设置
 
 在 **Settings → Hardware** 调整前灯、按压力度和电子墨水屏刷新波形。选中后立即应用到日历和应用界面。
 
@@ -109,7 +153,7 @@ Kindle 上的日历首帧会以 `GC16` 全屏刷新。
 
 Device 显示 Wi-Fi 连接状态。Wi-Fi 由 Kindle 系统管理。
 
-在 Kindle 的 **Device** 页点 **Power off** 或 **Reboot**，再确认关机或重启。应用检查或安装更新时，这两个按钮会禁用。
+在 Kindle 的 **Device** 页点 **Power off** 或 **Reboot**，再确认关机或重启。
 
 应用只读 `calendar.conf`。来源、两组偏好和硬件设置保存在 `prefs.dat`，旧的 `settings.conf` 不读取、不迁移、不删除。
 
@@ -118,12 +162,12 @@ Device 显示 Wi-Fi 连接状态。Wi-Fi 由 Kindle 系统管理。
 - **Stopwatch** 和 **Countdown** 可在断网时使用。点 `Start` / `Pause` 和 `Reset`，或用 PagePress 的下一页键开始或暂停、上一页键重置。倒计时默认 5 分钟。暂停时点时间或 `Set duration`，选中时、分或秒后用屏幕数字键输入，再点 `Apply`。桌面预览也可以用实体数字键输入、`Tab` 切换字段、`Enter` 确认。切到别的页面后计时仍继续，结束时屏幕黑白闪烁 3 次（按 PagePress 侧键可提前停止），底栏显示 `Timer done`，点它可打开倒计时。计时状态保存在本次 KV 进程中。
 - **QR Cards** 里有默认的 **Guest Wi-Fi** 和 `Add card`。可添加最多六张卡片，填写标题、二维码内容（网址或短文字）和可选备注。点 `Save card` 打开二维码，标题和备注显示在卡片上。要删除自定义卡片，打开它的 `Edit card`，点 `Delete card` 并确认，删除后返回列表。自定义卡片保存在应用目录的 `qr-cards.conf`，重启后会读回。
 - **Guest Wi-Fi** 用屏幕键盘输入网络名和密码，点 `Save Wi-Fi card` 本地生成二维码。卡片同时显示 SSID 和完整密码，访客也可以手动连接。支持 WPA / WPA2 和开放网络，资料明文保存在 Kindle 的 `wifi-card.conf`。两种卡片的键盘均支持可打印的 ASCII 字符，`Caps` 切换字母大小写，`Symbols` 打开符号键盘。
-- **Local Terminal** 在本机打开独立的 `/bin/sh`，不需要网络或 SSH。用屏幕键盘输入命令，按 Enter 执行。History − / + 调取历史，PgUp / PgDn 或侧键翻看输出，Ctrl+C 中断前台命令。终端按行输入，显示可打印 ASCII 字符，适合运行普通 Shell 命令，不支持全屏编辑器。离开终端或连续两分钟没有用户操作，会关闭会话并清除应用内的输入、历史和回显。持续输出不会延长会话。命令对设备所做的修改仍会保留。
+- **Local Terminal** 在本机打开独立的 `/bin/sh`，不需要网络或 SSH。终端默认免密，继承 `kv-app` 的运行权限。如果 `kv-app` 以 root 运行，终端中的命令也会以 root 执行。多人共用设备时，建议先在 **Settings → Security** 设置应用密码。 用屏幕键盘输入命令，按 Enter 执行。History − / + 调取历史，PgUp / PgDn 或侧键翻看输出，Ctrl+C 中断前台命令。终端按行输入，显示可打印 ASCII 字符，适合运行普通 Shell 命令，不支持全屏编辑器。离开终端或连续两分钟没有用户操作，会关闭会话并清除应用内的输入、历史和回显。持续输出不会延长会话。命令对设备所做的修改仍会保留。
 - **Clean** 在 Tools 列表最下方。点按后屏幕黑白交替，按任一 PagePress 侧键停止并返回 Tools。
 
 ## 应用密码
 
-在 **Settings → Security** 输入两次相同的密码以启用保护。设密后仍可浏览设置，首次更改前需要验证。离开 Settings 或闲置两分钟后重新上锁。修改和移除密码需验证原密码。每次进入终端都要单独验证。
+在 **Settings → Security** 输入两次相同的密码以启用保护。设密后仍可浏览设置，首次更改前需要验证。离开 Settings 或闲置两分钟后重新上锁。修改和移除密码需验证原密码。设置密码后，每次进入终端都要单独验证。
 
 密码支持 1 至 64 个可打印 ASCII 字符。应用用 Argon2id 和随机盐生成校验信息，单独保存在 `auth.dat`。如果忘记密码或文件损坏，通过 USB 删除应用目录内的 `auth.dat` 并重新启动应用即可恢复免密，`prefs.dat` 不受影响。因此应用密码无法防止可通过 USB 改动文件的人进入终端，也不会给二维码卡片加密。
 
@@ -139,17 +183,6 @@ Device 显示 Wi-Fi 连接状态。Wi-Fi 由 Kindle 系统管理。
 - 在设置页修改同步间隔，检查下一次自动拉图是否按新间隔执行。
 - 在设置页切换刷新模式，确认选中项立即更新，查看日历、设备页和设置页的显示效果，并在重启后确认设置仍可读回。
 - 如果触屏点位偏移，在启动命令中加 `--trace-touch`，依次点左上和右下，检查终端中的坐标。可以用 `--touch-rotate 90`、`--touch-flip-x` 或 `--touch-flip-y` 校正。应用按设备名找侧键和触摸屏，也支持 `--keys /dev/input/event2 --touch /dev/input/event1` 指定节点。
-
-## 仓库结构
-
-| 路径 | 内容 |
-| --- | --- |
-| [src/](src/) | C 界面、设备与工具，Zig 网络、配置与存储 |
-| [assets/](assets/) | 直接编入程序的字形和图标 |
-| [tools/](tools/) | 字形和天气图标生成器 |
-| [deploy/](deploy/) | 可选的 Upstart、定时任务和设备脚本 |
-| [licenses/](licenses/) | 第三方图标许可 |
-| [.github/workflows/](.github/workflows/) | [发布固件](docs/releases.md) |
 
 ## 从源码构建
 
@@ -176,3 +209,5 @@ make run
 ## 许可
 
 项目代码使用 [MIT 许可](LICENSE)。DejaVu Sans 字形及两套第三方图标保留各自的许可，详见[资源说明](#从源码构建)。
+
+Kindle 版静态链接 musl，并包含 Zig 编译器运行时代码。发行 ZIP 随附两者的许可声明。[musl 版权及许可](licenses/LICENSE.musl) · [Zig 许可](licenses/LICENSE.Zig)

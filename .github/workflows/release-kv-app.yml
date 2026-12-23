@@ -71,7 +71,8 @@ jobs:
           release_dir="$RUNNER_TEMP/public/bin"
           package=$(mktemp -d "$RUNNER_TEMP/public-package.XXXXXX")
           git archive --format=tar "$GITHUB_SHA" -- \
-            calendar.conf.example README.md README_CN.md LICENSE deploy licenses docs/releases.md \
+            calendar.conf.example README.md README_CN.md LICENSE deploy licenses \
+            docs/remote-calendar.md docs/remote-calendar-en.md \
             | tar -xf - -C "$package"
           install -m 0755 "$release_dir/kv-app" "$package/kv-app"
           chmod 0755 "$package"/deploy/scripts/*.sh
@@ -136,6 +137,7 @@ jobs:
             --notes "The public Kindle Voyage package includes kv-app, a sample configuration, both READMEs, deployment files, and licenses. [MIT License]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_REF_NAME/LICENSE)"
 
   private-ota:
+    name: Device update
     if: github.event.created
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -145,13 +147,13 @@ jobs:
       - *checkout
       - *zig
 
-      - name: Set up Node.js for Release Dispatcher
+      - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
           package-manager-cache: false
 
-      - name: Build for the private update service
+      - name: Build device update
         env:
           KINDLE_UPDATE_PUBLIC_KEY: ${{ secrets.KINDLE_UPDATE_PUBLIC_KEY }}
         run: |
@@ -169,7 +171,7 @@ jobs:
       - *check-tag
 
       # Never upload this executable to GitHub Releases, artifacts or caches.
-      - name: Publish privately to Release Dispatcher
+      - name: Publish device update
         uses: SydneyOwl/release-dispatcher@70023679adfd19a388861a7c2dd626c20e13814b # v2
         with:
           origin: ${{ secrets.UPDATE_ORIGIN }}
