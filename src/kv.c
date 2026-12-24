@@ -68,7 +68,6 @@
 #define WATCHDOG_STABLE_MS (10 * 60 * 1000LL)
 #define QUEUE_PATH "calendar.queue.png"
 #define QUEUE_EXPIRES_PATH "calendar.queue.expires"
-#define PAGEPRESS_HOLD_MS 3000
 
 struct view_state {
     char ids[KV_MAX_VIEWS][KV_VIEW_ID_SIZE];
@@ -119,11 +118,20 @@ struct touch_state {
 };
 
 #ifndef KV_DESKTOP
+enum { PAGEPRESS_LOCK_COUNT = 5, PAGEPRESS_GAP_MS = 600 };
+
 struct pagepress_state {
-    uint16_t key;
-    int64_t pressed_at_us, deadline;
+    int directions[PAGEPRESS_LOCK_COUNT - 1];
+    int count;
+    int64_t last_press_us, deadline;
     bool dropping;
 };
+
+static void clear_pagepress_sequence(struct pagepress_state *press)
+{
+    press->count = 0;
+    press->deadline = 0;
+}
 #endif
 
 struct app {
@@ -1445,7 +1453,7 @@ static void set_calendar_preference(struct app *app, enum kv_action action)
 static void start_flashing(struct app *app, bool black, int frames)
 {
 #ifndef KV_DESKTOP
-    app->pagepress.deadline = 0;
+    clear_pagepress_sequence(&app->pagepress);
 #endif
     app->clean_return_page = app->view.page;
     app->clean_black = black;
@@ -1885,11 +1893,14 @@ static void set_calendar_locked(struct app *app, bool locked)
     app->partial_updates |= KV_UPDATE_NAVIGATION;
 }
 
-static void finish_pagepress_hold(struct app *app)
+static void finish_pagepress_sequence(struct app *app)
 {
-    app->pagepress.deadline = 0;
-    if (calendar_home(app) && !app->clean_deadline)
-        set_calendar_locked(app, !app->view.calendar_locked);
+    struct pagepress_state *press = &app->pagepress;
+    if (calendar_home(app) && !app->clean_deadline && !app->view.calendar_locked) {
+        for (int i = 0; i < press->count; ++i)
+            handle_pagepress(app, press->directions[i]);
+    }
+    clear_pagepress_sequence(press);
 }
 
 static int64_t pagepress_event_us(const InputEvent *event)
@@ -1911,33 +1922,31 @@ static void pagepress_event(struct app *app, const InputEvent *event)
             press->dropping = false;
         return;
     }
-    if (press->dropping || event->type != EV_KEY)
+    if (press->dropping || event->type != EV_KEY || event->value != 1)
         return;
-    if (app->clean_deadline && event->value == 1) {
+    if (app->clean_deadline) {
         stop_cleaning(app);
         return;
     }
     if (event->code != KEY_PAGEUP && event->code != KEY_PAGEDOWN)
         return;
 
+    int64_t pressed_at_us = pagepress_event_us(event);
+    int64_t gap_us = pressed_at_us - press->last_press_us;
+    if (press->count && (gap_us < 0 || gap_us >= PAGEPRESS_GAP_MS * 1000LL))
+        finish_pagepress_sequence(app);
+
     int direction = event->code == KEY_PAGEUP ? -1 : 1;
-    if (event->value == 1) {
-        if (!calendar_home(app)) {
-            handle_pagepress(app, direction);
-        } else if (!press->key) {
-            press->key = event->code;
-            press->pressed_at_us = pagepress_event_us(event);
-            press->deadline = now_ms() + PAGEPRESS_HOLD_MS;
-        }
-    } else if (event->value == 0 && event->code == press->key) {
-        if (press->deadline && calendar_home(app)) {
-            /* A release can already be queued when the poll deadline expires. */
-            if (pagepress_event_us(event) - press->pressed_at_us >= PAGEPRESS_HOLD_MS * 1000LL)
-                finish_pagepress_hold(app);
-            else
-                handle_pagepress(app, direction);
-        }
-        *press = (struct pagepress_state){0};
+    if (!calendar_home(app)) {
+        handle_pagepress(app, direction);
+    } else if (press->count == PAGEPRESS_LOCK_COUNT - 1) {
+        clear_pagepress_sequence(press);
+        set_calendar_locked(app, !app->view.calendar_locked);
+    } else {
+        /* Wait for the rest of the sequence before sending any page turns. */
+        press->directions[press->count++] = direction;
+        press->last_press_us = pressed_at_us;
+        press->deadline = now_ms() + PAGEPRESS_GAP_MS;
     }
 }
 
@@ -1967,7 +1976,7 @@ static void input_ready(struct app *app, struct pollfd *device, struct touch_sta
             if (tapped && !ignore_taps && !app->clean_deadline) {
                 handle_tap(app, touch->start_x, touch->start_y, touch->options->trace_touch);
                 if (!calendar_home(app))
-                    app->pagepress.deadline = 0;
+                    clear_pagepress_sequence(&app->pagepress);
             }
         } else {
             pagepress_event(app, &events[i]);
@@ -2439,7 +2448,7 @@ int main(int argc, char **argv)
             input_ready(&app, &devices[0], NULL, false);
         }
         if (!interrupted && app.pagepress.deadline && now_ms() >= app.pagepress.deadline)
-            finish_pagepress_hold(&app);
+            finish_pagepress_sequence(&app);
         bool ignore_taps = was_locked || app.view.calendar_locked;
         if (ignore_taps && touch.down)
             touch.canceled = true;
