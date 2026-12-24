@@ -1249,6 +1249,16 @@ static void draw_navigation(struct surface *surface, int y, const struct kv_view
         const char *text = active && index == KV_CALENDAR && view->calendar_detail ?
                            "< Calendar" : index == KV_TOOLS && view->tools->countdown_done ?
                            "Timer done" : page_labels[index];
+        if (active && index == KV_CALENDAR && !view->calendar_detail && view->calendar_locked) {
+            int text_width = measure(text, 28, true);
+            int x = tab.x + (tab.width - text_width - 28) / 2;
+            int top = tab.y + tab.height / 2 - 11;
+            disk(surface, x + 10, top + 8, 8, INK);
+            disk(surface, x + 10, top + 8, 5, PAPER);
+            fill(surface, (struct rect){x, top + 9, 20, 13}, INK);
+            tab.x = x + 28;
+            tab.width = text_width;
+        }
         label(surface, tab, text, 28, active ? INK : MUTED, active, CENTER);
     }
 }

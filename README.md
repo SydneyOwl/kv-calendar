@@ -23,6 +23,8 @@ The author's device is a **Kindle Voyage (7th generation)** running firmware **5
 
 Choose **Local** or **Remote** under **Settings → Calendar → Calendar source**. On first launch, the app selects Remote if `calendar.conf` contains a valid remote configuration. Otherwise, it selects Local. The app saves your selection. After editing the configuration, tap the selected mode again to reload it.
 
+On the Calendar home screen, hold either PagePress button for 3 seconds to lock or unlock the page. While the lock icon is visible beside **Calendar**, taps and short PagePress presses are ignored, and the calendar keeps updating. The gesture is available on the Local and Remote home screens. Restarting the app clears the lock.
+
 ![Calendar source settings showing the Local and Remote options](docs/images/local-remote.png)
 
 ### Local mode

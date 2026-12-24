@@ -133,6 +133,7 @@ struct kv_view {
     bool ota_available;
 #endif
     bool calendar_detail;
+    bool calendar_locked;
     bool chart_loading;
     bool full_refresh; /* Redraw the whole page with a flashing GC16 update to clear ghosting. */
 };
