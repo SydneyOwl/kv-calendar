@@ -15,6 +15,7 @@ The author's device is a **Kindle Voyage (7th generation)** running firmware **5
 </p>
 
 > [!IMPORTANT]
+> - This project is still in testing. Some features may be unstable or behave unexpectedly.
 > - This is an independent third-party app for the Kindle Voyage. The software is provided as is. See the [MIT License](LICENSE) for warranty and liability terms.
 > - Installing software on a jailbroken Kindle or modifying system jobs can disrupt normal operation, disable stock features such as automatic updates, or cause data loss. Back up the device and keep a way to recover it before modifying the system. Read the optional deployment scripts before running them as root.
 > - Optional weather data is subject to the provider’s terms and pricing. [QWeather service terms](https://dev.qweather.com/en/docs/terms/) · [QWeather pricing](https://dev.qweather.com/en/docs/finance/pricing/)
