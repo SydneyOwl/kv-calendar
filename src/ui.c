@@ -128,6 +128,14 @@ static struct rect duration_key_button(size_t index)
                          DURATION_KEY_HEIGHT);
 }
 
+struct kv_tool_input kv_numeric_key(int x, int y)
+{
+    for (size_t i = 0; i < sizeof(duration_keys) / sizeof(duration_keys[0]); ++i)
+        if (contains(duration_key_button(i), x, y))
+            return duration_keys[i].input;
+    return (struct kv_tool_input){KV_TOOL_NONE, 0};
+}
+
 static struct rect qr_card_button(int index)
 {
     return (struct rect){MARGIN, 340 + index * 142, BODY_WIDTH, 116};
@@ -196,9 +204,7 @@ struct kv_tool_input kv_tools_hit(const struct kv_tools *tools, int x, int y)
         for (int field = 0; field < KV_COUNTDOWN_FIELD_COUNT; ++field)
             if (contains(duration_cell(field, DURATION_FIELDS_TOP, DURATION_FIELD_HEIGHT), x, y))
                 return (struct kv_tool_input){KV_TOOL_COUNTDOWN_FOCUS, field};
-        for (size_t i = 0; i < sizeof(duration_keys) / sizeof(duration_keys[0]); ++i)
-            if (contains(duration_key_button(i), x, y))
-                return duration_keys[i].input;
+        return kv_numeric_key(x, y);
     } else if (tools->page == KV_TOOL_QR_CARDS) {
         if (contains(qr_card_button(0), x, y))
             return (struct kv_tool_input){KV_TOOL_OPEN, KV_TOOL_WIFI_CARD};
@@ -385,6 +391,12 @@ static void button(struct surface *surface, struct rect rect,
     centered_text(surface, rect, title, scale, selected ? PAPER : INK);
 }
 
+static void draw_numeric_keys(struct surface *s)
+{
+    for (size_t i = 0; i < sizeof(duration_keys) / sizeof(duration_keys[0]); ++i)
+        button(s, duration_key_button(i), duration_keys[i].label, 8, false);
+}
+
 static void rule(struct surface *surface, int y, uint8_t gray)
 {
     fill(surface, (struct rect){MARGIN, y, BODY_WIDTH, 3}, gray);
@@ -557,6 +569,100 @@ static void sync_control(struct layout *l, const struct kv_view *v, int y)
             true, sync_available(v) && v->remote_ready);
 }
 
+static const char weather_config_hint[] =
+    "Set api_host, api_key and location=lon,lat in calendar.conf.";
+
+static void format_count(char out[static 14], uint32_t count)
+{
+    char digits[11];
+    snprintf(digits, sizeof(digits), "%" PRIu32, count);
+    size_t length = strlen(digits);
+    for (size_t i = 0; i < length; ++i) {
+        if (i && (length - i) % 3 == 0)
+            *out++ = ',';
+        *out++ = digits[i];
+    }
+    *out = '\0';
+}
+
+static const char *weather_usage_status(const struct kv_view *v)
+{
+    if (!v->weather_usage_available)
+        return "Usage unavailable";
+    if (v->weather_limit_reached)
+        return "Monthly limit reached";
+    if (v->weather_error == KV_WEATHER_USAGE_ERROR)
+        return "Could not record API attempts";
+    return NULL;
+}
+
+static void weather_usage_summary(struct layout *l, const struct kv_view *v)
+{
+    char used[16] = "--", summary[40];
+    if (v->weather_usage_available)
+        format_count(used, v->weather_attempts);
+    if (v->settings->weather_monthly_limit > 0) {
+        char limit[16];
+        format_count(limit, (uint32_t)v->settings->weather_monthly_limit);
+        snprintf(summary, sizeof(summary), "%s / %s  >", used, limit);
+    } else {
+        snprintf(summary, sizeof(summary), "%s · Unlimited  >", used);
+    }
+
+    struct rect row = {MARGIN,1277,BODY_WIDTH,v->weather_ready ? KV_NAV_Y - 1277 : 80};
+    const char *status = weather_usage_status(v);
+    if (contains(row, l->x, l->y))
+        l->hit = KV_WEATHER_USAGE_OPEN;
+    if (status) {
+        int center = row.y + row.height / 2;
+        label(l->s, (struct rect){MARGIN,center-39,456,46}, "API usage this month", 33, INK, false, LEFT);
+        label(l->s, (struct rect){MARGIN,center+7,456,33}, status, 26, MUTED, false, LEFT);
+    } else {
+        label(l->s, (struct rect){MARGIN,row.y,456,row.height}, "API usage this month", 33, INK, false, LEFT);
+    }
+    label(l->s, (struct rect){537,row.y,475,row.height}, summary, 30, INK, true, RIGHT);
+    if (!v->weather_ready)
+        label(l->s, (struct rect){MARGIN,1357,BODY_WIDTH,35}, weather_config_hint, 25, MUTED, false, LEFT);
+}
+
+static void weather_usage_settings(struct layout *l, const struct kv_view *v)
+{
+    char used[16] = "--", limit[16] = "Unlimited", details[64];
+    if (v->weather_usage_available)
+        format_count(used, v->weather_attempts);
+    if (v->settings->weather_monthly_limit > 0)
+        format_count(limit, (uint32_t)v->settings->weather_monthly_limit);
+
+    section(l->s, 212, "Weather API usage");
+    if (v->weather_usage_month) {
+        snprintf(details, sizeof(details), "%04" PRIu32 "-%02" PRIu32 " · Device time",
+                 v->weather_usage_month / 100, v->weather_usage_month % 100);
+        label(l->s, (struct rect){MARGIN,260,BODY_WIDTH,56}, details, 29, MUTED, false, LEFT);
+    }
+    setting(l, 389, "Attempts this month", false);
+    label(l->s, (struct rect){537,347,475,84}, used, 39, INK, true, RIGHT);
+    setting(l, 512, "Monthly limit", true);
+    snprintf(details, sizeof(details), "%s  >", limit);
+    control(l, (struct rect){537,471,475,82}, KV_WEATHER_LIMIT_EDIT, details, false, true);
+    label(l->s, (struct rect){MARGIN,597,BODY_WIDTH,56}, weather_usage_status(v), 30, INK, true, LEFT);
+    control(l, (struct rect){MARGIN,817,BODY_WIDTH,98}, KV_WEATHER_USAGE_CLOSE, "Done", true, true);
+}
+
+static void weather_limit_settings(struct layout *l, const struct kv_view *v)
+{
+    char number[16] = "Enter a limit";
+    bool entered = v->weather_limit_input > 0;
+    if (entered)
+        format_count(number, (uint32_t)v->weather_limit_input);
+    section(l->s, 212, "Monthly limit");
+    label(l->s, (struct rect){MARGIN,355,BODY_WIDTH,160}, number, 57, entered ? INK : MUTED, true, CENTER);
+    if (l->s)
+        draw_numeric_keys(l->s);
+    control(l, duration_cell(0,1080,106), KV_WEATHER_LIMIT_CANCEL, "Cancel", false, true);
+    control(l, duration_cell(1,1080,106), KV_WEATHER_LIMIT_UNLIMITED, "Unlimited", false, true);
+    control(l, duration_cell(2,1080,106), KV_WEATHER_LIMIT_SAVE, "Apply", true, entered);
+}
+
 static void calendar_settings(struct layout *l, const struct kv_view *v)
 {
     static const char *const sources[] = {"Local","Remote"};
@@ -566,13 +672,21 @@ static void calendar_settings(struct layout *l, const struct kv_view *v)
     static const char *const units[] = {"°C","°F"};
     static const char *const periods[] = {"15","30","60","120"};
     const struct kv_settings *p = v->settings;
+    if (v->calendar_settings == KV_CALENDAR_SETTINGS_WEATHER_USAGE) {
+        weather_usage_settings(l, v);
+        return;
+    }
+    if (v->calendar_settings == KV_CALENDAR_SETTINGS_WEATHER_LIMIT) {
+        weather_limit_settings(l, v);
+        return;
+    }
     struct tm local = {0};
     localtime_r(&v->now, &local);
     int device_offset = (int)local.tm_gmtoff / 60;
     int offset = p->utc_offset_minutes == KV_ZONE_DEVICE ? device_offset : p->utc_offset_minutes;
     char zone[32], text[72];
     zone_name(zone, sizeof(zone), offset);
-    if (v->zone_open) {
+    if (v->calendar_settings == KV_CALENDAR_SETTINGS_ZONE) {
         section(l->s, 212, "Time zone");
         setting(l, 331, "Device default", false);
         zone_name(text, sizeof(text), device_offset);
@@ -619,10 +733,11 @@ static void calendar_settings(struct layout *l, const struct kv_view *v)
     }
     if (l->s)
         rule(l->s, 1276, RULE);
-    label(l->s, (struct rect){MARGIN,1278,BODY_WIDTH,114},
-          p->remote ? "Set url in calendar.conf. Add client_key if required." :
-                      "Set api_host, api_key and location=lon,lat in calendar.conf.",
-          28, MUTED, false, LEFT);
+    if (p->remote)
+        label(l->s, (struct rect){MARGIN,1278,BODY_WIDTH,114},
+              "Set url in calendar.conf. Add client_key if required.", 28, MUTED, false, LEFT);
+    else
+        weather_usage_summary(l, v);
 }
 
 static void settings_page(struct layout *l, const struct kv_view *v)
@@ -1195,8 +1310,7 @@ static void draw_tools(struct surface *surface, const struct kv_view *view)
         break;
     case KV_TOOL_COUNTDOWN_EDIT:
         draw_duration_fields(surface, &tools->countdown_edit);
-        for (size_t i = 0; i < sizeof(duration_keys) / sizeof(duration_keys[0]); ++i)
-            button(surface, duration_key_button(i), duration_keys[i].label, 8, false);
+        draw_numeric_keys(surface);
         button(surface, duration_save, "Apply", 6, true);
         break;
     case KV_TOOL_QR_CARDS:

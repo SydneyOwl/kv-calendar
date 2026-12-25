@@ -31,6 +31,13 @@ enum kv_page {
 
 enum kv_settings_tab { KV_TAB_CALENDAR, KV_TAB_HARDWARE, KV_TAB_SECURITY };
 
+enum kv_calendar_settings_page {
+    KV_CALENDAR_SETTINGS_MAIN,
+    KV_CALENDAR_SETTINGS_ZONE,
+    KV_CALENDAR_SETTINGS_WEATHER_USAGE,
+    KV_CALENDAR_SETTINGS_WEATHER_LIMIT,
+};
+
 enum kv_action {
     KV_NONE,
     KV_GO_CALENDAR,
@@ -77,6 +84,12 @@ enum kv_action {
     KV_WEATHER_30,
     KV_WEATHER_60,
     KV_WEATHER_120,
+    KV_WEATHER_USAGE_OPEN,
+    KV_WEATHER_USAGE_CLOSE,
+    KV_WEATHER_LIMIT_EDIT,
+    KV_WEATHER_LIMIT_CANCEL,
+    KV_WEATHER_LIMIT_SAVE,
+    KV_WEATHER_LIMIT_UNLIMITED,
     KV_PASSWORD_SET,
     KV_PASSWORD_REMOVE,
     KV_PASSWORD_LOCK,
@@ -110,11 +123,15 @@ struct kv_view {
     const struct kv_auth *auth; /* Present only during password entry. */
     const struct kv_terminal *terminal; /* Present only during a session. */
     enum kv_settings_tab tab;
+    enum kv_calendar_settings_page calendar_settings;
     time_t now;
     int auth_status;
-    bool unlocked, zone_open, sources_open;
+    bool unlocked, sources_open;
     bool remote_ready, weather_ready;
     int weather_error; /* Worker result, 0 when current. */
+    uint32_t weather_usage_month, weather_attempts;
+    int weather_limit_input;
+    bool weather_usage_available, weather_limit_reached;
     bool server_unavailable, auth_failed;
     int64_t timer_seconds;
     int light;
@@ -156,6 +173,7 @@ int kv_draw_clean_frame(struct kv_clean_frames *frames, bool black);
 void kv_clear_clean_frames(struct kv_clean_frames *frames);
 enum kv_action kv_hit(const struct kv_view *view, int x, int y);
 struct kv_tool_input kv_keyboard_hit(const struct kv_view *view, int x, int y);
+struct kv_tool_input kv_numeric_key(int x, int y);
 struct kv_tool_input kv_tools_hit(const struct kv_tools *tools, int x, int y);
 const char *kv_calendar_link_at(const struct kv_calendar_links *links, int x, int y);
 

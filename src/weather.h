@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+enum { KV_WEATHER_USAGE_ERROR = 5 };
+
 /* Temperatures in Celsius, wind in km/h. Negative pop/aqi = unavailable.
  * Sunrise/sunset are local minutes after midnight or -1. daily_at is
  * cleared by kv_weather_read if the location has rolled to another date. */
@@ -17,9 +19,10 @@ struct kv_weather {
 };
 
 /* Run in worker. Exit 0 = success, 1 = error,
- * 3 = authentication failed, 4 = partial update (stale). */
+ * 3 = authentication failed, 4 = partial update, 5 = usage could not be recorded. */
 int kv_download_weather(void);
 /* False and cleared output if no matching cached observation exists. */
 bool kv_weather_read(struct kv_weather *out);
+bool kv_weather_usage_read(uint32_t month, uint32_t *attempts);
 
 #endif

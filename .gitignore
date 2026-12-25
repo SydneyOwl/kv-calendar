@@ -46,6 +46,9 @@ auth.dat
 .auth.dat.*
 weather.dat
 .weather.dat.*
+weather-usage.dat
+.weather-usage.dat.*
+.weather-usage.lock
 settings.conf
 .settings.conf.*
 wifi-card.conf

@@ -44,6 +44,8 @@ Use the API hostname and key from the QWeather console. Enter only the hostname 
 
 In Local mode, go to **Settings → Calendar → Enable weather** and select **On**. On the same page, choose a temperature unit and an update interval of 15, 30, 60, or 120 minutes. The default is 30 minutes.
 
+Open **API usage this month** below the update interval to check this Kindle's request attempts and edit the monthly limit. The default is **10,000** attempts. **Unlimited** keeps counting without a cap. Each endpoint attempt counts, including connection failures and timeouts. At the limit, the calendar keeps its last weather data and resumes updates when the device enters a new month or the limit is raised above the current count.
+
 With weather enabled, the app requests these QWeather endpoints according to the age of its cache.
 
 | Endpoint | Purpose | When requested |

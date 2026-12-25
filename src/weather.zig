@@ -1,6 +1,7 @@
 const std = @import("std");
 const config = @import("config.zig");
 const storage = @import("storage.zig");
+const usage = @import("weather_usage.zig");
 const Allocator = std.mem.Allocator;
 const Text = []const u8;
 const cache_path = "weather.dat";
@@ -320,8 +321,12 @@ const Session = struct {
 
     fn get(self: Session, path: Text) !Text {
         const url = try std.fmt.allocPrint(self.allocator, "https://{s}/{s}", .{ self.options.host, path });
+        const uri = try config.httpsUri(url);
         const headers = [_]std.http.Header{.{ .name = "X-QW-Api-Key", .value = self.options.key }};
-        var req = try self.client.request(.GET, try config.httpsUri(url), .{
+        // Creating the request can already attempt DNS, TCP and TLS.
+        if (!(usage.reserveAttempt() catch return error.WeatherUsageUnavailable))
+            return error.MonthlyLimitReached;
+        var req = try self.client.request(.GET, uri, .{
             .redirect_behavior = .not_allowed,
             .extra_headers = &headers,
             .headers = .{ .accept_encoding = .{ .override = "gzip" } },
@@ -383,6 +388,8 @@ fn refresh(comptime loadCertificates: anytype) !c_int {
         const now = std.time.timestamp();
         if (!cache.needs(product, now)) continue;
         session.fetch(product, now, &cache) catch |err| {
+            if (err == error.MonthlyLimitReached) return if (updated or failures == 0) failures else 1;
+            if (err == error.WeatherUsageUnavailable) return 5;
             if (err == error.Unauthorized) {
                 failures = 3;
                 break;

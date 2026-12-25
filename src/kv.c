@@ -787,6 +787,35 @@ static void load_weather(struct app *app)
         app->view.sources_open = false;
 }
 
+static bool weather_usage_visible(const struct app *app)
+{
+    return app->view.page == KV_SETTINGS && app->view.tab == KV_TAB_CALENDAR &&
+           !app->settings.remote && !app->view.auth;
+}
+
+static void load_weather_usage(struct app *app)
+{
+    struct kv_view *v = &app->view;
+    uint32_t month = kv_weather_month(), attempts = 0;
+    bool available = kv_weather_usage_read(month, &attempts);
+    uint32_t limit = (uint32_t)app->settings.weather_monthly_limit;
+    bool capped = available && limit > 0 && attempts >= limit;
+    bool status_changed = available != v->weather_usage_available || capped != v->weather_limit_reached;
+
+    if ((v->weather_limit_reached && !capped) || (!v->weather_usage_available && available))
+        app->next_fetch = 0;
+    if (weather_usage_visible(app) &&
+        (status_changed || month != v->weather_usage_month || attempts != v->weather_attempts))
+        app->dirty = true;
+    if (status_changed && v->page == KV_CALENDAR && app->settings.weather && v->weather_ready)
+        app->partial_updates |= KV_UPDATE_LOCAL;
+
+    v->weather_usage_month = month;
+    v->weather_attempts = attempts;
+    v->weather_usage_available = available;
+    v->weather_limit_reached = capped;
+}
+
 /* Only call with the previous worker stopped. Clear both on-screen and
  * interactive state before allowing a different source to provide data. */
 static void activate_source(struct app *app, unsigned flags)
@@ -813,6 +842,7 @@ static void activate_source(struct app *app, unsigned flags)
     app->dirty = true;
     if (!app->settings.remote) {
         load_weather(app);
+        load_weather_usage(app);
     } else if (app->view.remote_ready) {
         app->view.remote_ready = kv_prepare_cache();
         if (app->view.remote_ready) {
@@ -826,12 +856,17 @@ static void activate_source(struct app *app, unsigned flags)
 
 static void finish_weather(struct app *app, int result)
 {
+    bool usage_error_changed = (app->view.weather_error == KV_WEATHER_USAGE_ERROR) !=
+                               (result == KV_WEATHER_USAGE_ERROR);
     app->view.weather_error = result;
     load_weather(app);
-    app->next_fetch = now_ms() + app->settings.weather_minutes * 60000LL;
+    if (app->next_fetch)
+        app->next_fetch = now_ms() + app->settings.weather_minutes * 60000LL;
+    load_weather_usage(app);
     if (app->view.page == KV_CALENDAR)
         app->partial_updates |= KV_UPDATE_LOCAL;
-    else if (app->view.page == KV_DEVICE && !app->view.auth)
+    else if ((app->view.page == KV_DEVICE && !app->view.auth) ||
+             (usage_error_changed && weather_usage_visible(app)))
         app->dirty = true;
 }
 
@@ -842,6 +877,13 @@ static void start_fetch(struct app *app)
     if (app->settings.remote && !kv_cache_current()) {
         activate_source(app, kv_config_flags());
         return;
+    }
+    if (!app->settings.remote) {
+        load_weather_usage(app);
+        if (app->view.weather_limit_reached || !app->view.weather_usage_available) {
+            app->next_fetch = now_ms() + app->settings.weather_minutes * 60000LL;
+            return;
+        }
     }
     const int64_t now = now_ms();
     app->next_fetch = now + sync_delay_ms(app);
@@ -1243,11 +1285,13 @@ static void change_page(struct app *app, enum kv_page page)
     close_input(app);
     app->view.page = page;
     app->view.tab = KV_TAB_CALENDAR;
-    app->view.zone_open = false;
+    app->view.calendar_settings = KV_CALENDAR_SETTINGS_MAIN;
     app->view.message = page == KV_DEVICE ? app->sync_message : NULL;
     if (page == KV_SETTINGS) {
         app->view.light = kv_read_device_level(KV_SETTING_LIGHT);
         app->view.pressure = kv_read_device_level(KV_SETTING_PRESSURE);
+        if (!app->settings.remote)
+            load_weather_usage(app);
     } else if (page == KV_CALENDAR && !app->settings.remote) {
         app->next_minute = 0;
     } else if (page == KV_DEVICE) {
@@ -1450,6 +1494,21 @@ static void set_calendar_preference(struct app *app, enum kv_action action)
     app->dirty = true;
 }
 
+static void set_weather_monthly_limit(struct app *app, int limit)
+{
+    struct kv_settings updated = app->settings;
+    updated.weather_monthly_limit = limit;
+    if (kv_save_settings(&updated)) {
+        app->settings = updated;
+        app->view.calendar_settings = KV_CALENDAR_SETTINGS_WEATHER_USAGE;
+        app->view.message = "SETTING SAVED";
+        load_weather_usage(app);
+    } else {
+        app->view.message = "COULD NOT SAVE SETTING";
+    }
+    app->dirty = true;
+}
+
 static void start_flashing(struct app *app, bool black, int frames)
 {
 #ifndef KV_DESKTOP
@@ -1588,14 +1647,41 @@ static void apply_action(struct app *app, enum kv_action action)
     case KV_SHOW_HARDWARE:
     case KV_SHOW_SECURITY:
         app->view.tab = action - KV_SHOW_CALENDAR;
-        app->view.zone_open = false;
+        app->view.calendar_settings = KV_CALENDAR_SETTINGS_MAIN;
         app->view.message = NULL;
+        if (weather_usage_visible(app))
+            load_weather_usage(app);
         app->dirty = true;
         break;
     case KV_ZONE_OPEN:
     case KV_ZONE_CLOSE:
-        app->view.zone_open = action == KV_ZONE_OPEN;
+        app->view.calendar_settings = action == KV_ZONE_OPEN ? KV_CALENDAR_SETTINGS_ZONE : KV_CALENDAR_SETTINGS_MAIN;
         app->dirty = true;
+        break;
+    case KV_WEATHER_USAGE_OPEN:
+    case KV_WEATHER_LIMIT_CANCEL:
+        load_weather_usage(app);
+        app->view.calendar_settings = KV_CALENDAR_SETTINGS_WEATHER_USAGE;
+        app->view.message = NULL;
+        app->dirty = true;
+        break;
+    case KV_WEATHER_USAGE_CLOSE:
+        app->view.calendar_settings = KV_CALENDAR_SETTINGS_MAIN;
+        app->view.message = NULL;
+        app->dirty = true;
+        break;
+    case KV_WEATHER_LIMIT_EDIT:
+        app->view.weather_limit_input = app->settings.weather_monthly_limit;
+        app->view.calendar_settings = KV_CALENDAR_SETTINGS_WEATHER_LIMIT;
+        app->view.message = NULL;
+        app->dirty = true;
+        break;
+    case KV_WEATHER_LIMIT_SAVE:
+        if (app->view.weather_limit_input > 0)
+            set_weather_monthly_limit(app, app->view.weather_limit_input);
+        break;
+    case KV_WEATHER_LIMIT_UNLIMITED:
+        set_weather_monthly_limit(app, 0);
         break;
     case KV_PASSWORD_LOCK:
         close_input(app);
@@ -1653,6 +1739,8 @@ static void handle_action(struct app *app, enum kv_action action)
 #endif
     bool setting = app->view.page == KV_SETTINGS &&
                    action != KV_ZONE_OPEN && action != KV_ZONE_CLOSE &&
+                   action != KV_WEATHER_USAGE_OPEN && action != KV_WEATHER_USAGE_CLOSE &&
+                   action != KV_WEATHER_LIMIT_CANCEL &&
                    action != KV_PASSWORD_LOCK && action != KV_SYNC && action > KV_GO_TOOLS &&
                    (action < KV_SHOW_CALENDAR || action > KV_SHOW_SECURITY);
     if (independent || (setting && !app->view.unlocked)) {
@@ -1769,6 +1857,32 @@ static void keyboard_input(struct app *app, struct kv_tool_input key)
     }
 }
 
+static void handle_weather_limit_input(struct app *app, struct kv_tool_input input)
+{
+    if (input.action == KV_TOOL_NONE || idle_expired(app, now_ms()))
+        return;
+    if (app->view.unlocked)
+        app->idle_deadline = now_ms() + SESSION_TIMEOUT_MS;
+    int *value = &app->view.weather_limit_input;
+    app->view.message = NULL;
+    switch (input.action) {
+    case KV_TOOL_COUNTDOWN_DIGIT:
+        if (*value <= (KV_MAX_WEATHER_MONTHLY_LIMIT - input.value) / 10)
+            *value = *value * 10 + input.value;
+        else
+            app->view.message = "Enter up to nine digits";
+        break;
+    case KV_TOOL_COUNTDOWN_CLEAR: *value = 0; break;
+    case KV_TOOL_COUNTDOWN_ERASE: *value /= 10; break;
+    case KV_TOOL_COUNTDOWN_SAVE:
+        if (*value > 0)
+            handle_action(app, KV_WEATHER_LIMIT_SAVE);
+        break;
+    default: return;
+    }
+    app->dirty = true;
+}
+
 static void handle_tap(struct app *app, int x, int y, bool trace_touch)
 {
     if (app->view.calendar_locked || app->closing_input || app->view.power_busy ||
@@ -1789,6 +1903,8 @@ static void handle_tap(struct app *app, int x, int y, bool trace_touch)
         handle_action(app, action);
     } else if (app->view.page == KV_TOOLS) {
         handle_tool_input(app, kv_tools_hit(&app->tools, x, y));
+    } else if (app->view.page == KV_SETTINGS && app->view.calendar_settings == KV_CALENDAR_SETTINGS_WEATHER_LIMIT) {
+        handle_weather_limit_input(app, kv_numeric_key(x, y));
     } else if (app->view.page == KV_CALENDAR && !app->dirty && app->settings.remote &&
                !remote_error(&app->view) && !app->view.calendar_detail) {
         const char *id = kv_calendar_link_at(&app->calendar_links, x, y);
@@ -1831,6 +1947,8 @@ static bool desktop_input_ready(struct app *app, bool trace_touch)
         struct kv_tool_input tool_input = {0};
         enum kv_desktop_action action = kv_desktop_next_event(&app->view, &x, &y, &tool_input);
         bool editing_duration = app->view.page == KV_TOOLS && app->tools.page == KV_TOOL_COUNTDOWN_EDIT;
+        bool editing_weather_limit = app->view.page == KV_SETTINGS &&
+                                    app->view.calendar_settings == KV_CALENDAR_SETTINGS_WEATHER_LIMIT;
         switch (action) {
         case KV_DESKTOP_NONE:
             return true;
@@ -1848,6 +1966,10 @@ static bool desktop_input_ready(struct app *app, bool trace_touch)
                 handle_tool_input(app, (struct kv_tool_input){KV_TOOL_OPEN, KV_TOOL_COUNTDOWN});
                 break;
             }
+            if (action == KV_DESKTOP_ESCAPE && editing_weather_limit) {
+                apply_action(app, KV_WEATHER_LIMIT_CANCEL);
+                break;
+            }
             interrupted = 1;
             return true;
         case KV_DESKTOP_ERROR:
@@ -1861,6 +1983,8 @@ static bool desktop_input_ready(struct app *app, bool trace_touch)
                 stop_cleaning(app);
             else if ((app->view.auth || app->view.terminal) && !app->clean_deadline)
                 keyboard_input(app, tool_input);
+            else if (editing_weather_limit && !app->clean_deadline)
+                handle_weather_limit_input(app, tool_input);
             else if (editing_duration && !app->clean_deadline)
                 handle_tool_input(app, tool_input);
             break;
@@ -2111,19 +2235,20 @@ static int run_watchdog(const char *directory, char **argv)
 }
 #endif
 
+static bool watch_local_clock(const struct app *app)
+{
+    return !app->settings.remote && (app->view.page == KV_CALENDAR || weather_usage_visible(app) ||
+           (app->view.weather_limit_reached && can_fetch(app)));
+}
+
 static void update_clock(struct app *app, int64_t now)
 {
     time_t previous = app->view.now;
     app->view.now = time(NULL);
-    if (app->settings.remote || app->view.page != KV_CALENDAR)
+    if (!watch_local_clock(app))
         return;
     if (app->next_minute && now < app->next_minute && previous / 60 == app->view.now / 60)
         return;
-    int level = kv_battery_level();
-    if (level >= 0)
-        snprintf(app->device.battery, sizeof(app->device.battery), "%d", level);
-    if (app->settings.weather && app->view.weather_ready)
-        load_weather(app);
     struct timespec wall;
     if (clock_gettime(CLOCK_REALTIME, &wall) == 0) {
         app->view.now = wall.tv_sec;
@@ -2131,6 +2256,15 @@ static void update_clock(struct app *app, int64_t now)
     } else {
         app->next_minute = now + 60000;
     }
+    if (kv_weather_month() != app->view.weather_usage_month)
+        load_weather_usage(app);
+    if (app->view.page != KV_CALENDAR)
+        return;
+    int level = kv_battery_level();
+    if (level >= 0)
+        snprintf(app->device.battery, sizeof(app->device.battery), "%d", level);
+    if (app->settings.weather && app->view.weather_ready)
+        load_weather(app);
     app->partial_updates |= KV_UPDATE_LOCAL;
 }
 
@@ -2400,7 +2534,7 @@ int main(int argc, char **argv)
         earlier(&deadline, app.draw_retry);
         earlier(&deadline, app.idle_deadline);
         earlier(&deadline, app.terminal_redraw);
-        if (!app.settings.remote && app.view.page == KV_CALENDAR)
+        if (watch_local_clock(&app))
             earlier(&deadline, app.next_minute);
         full_refresh_due = app.settings.full_refresh_minutes > 0 && app.ghosted;
         if (can_draw && full_refresh_due)

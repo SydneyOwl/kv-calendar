@@ -168,18 +168,23 @@ static void weather_footer(struct surface *s, const struct kv_view *v, const str
     const struct kv_settings *p = v->settings;
     struct tm last = display_time((time_t)w->updated_at, p->utc_offset_minutes);
     bool stale = v->weather_error || v->now - w->updated_at > p->weather_minutes * 60;
+    bool usage_error = !v->weather_usage_available || v->weather_error == KV_WEATHER_USAGE_ERROR;
+    bool paused = v->weather_limit_reached || usage_error;
     char stamp[64], date[24] = "", clock[24];
-    if (stale || today->tm_year != last.tm_year || today->tm_yday != last.tm_yday)
+    if (paused || stale || today->tm_year != last.tm_year || today->tm_yday != last.tm_yday)
         strftime(date, sizeof(date), "%b %d, ", &last);
     label_time(clock, sizeof(clock), last.tm_hour * 60 + last.tm_min, p->h12);
-    snprintf(stamp, sizeof(stamp), "%s%s%s", stale ? "Outdated · Last update " : "Updated ", date, clock);
+    const char *prefix = v->weather_limit_reached ? "Limit reached · Last update " :
+                         usage_error ? "Usage unavailable · Last update " :
+                         stale ? "Outdated · Last update " : "Updated ";
+    snprintf(stamp, sizeof(stamp), "%s%s%s", prefix, date, clock);
 
     label(s, sources_link, "QWeather", 25, MUTED, false, LEFT);
     info_icon(s, sources_link.x + measure("QWeather", 25, false) + 30,
               sources_link.y + sources_link.height / 2 + 1, 16);
     label(s, (struct rect){MARGIN + sources_link.width,sources_link.y,
                            BODY_WIDTH - sources_link.width,sources_link.height},
-          stamp, 25, stale ? INK : MUTED, stale, RIGHT);
+          stamp, 25, paused || stale ? INK : MUTED, paused || stale, RIGHT);
 }
 
 enum { SOURCE_WIDTH = BODY_WIDTH - 86, SOURCE_SIZE = 31, SOURCE_ROW = 37, SOURCE_ROWS = 19 };
@@ -456,7 +461,10 @@ void draw_local(struct surface *s, const struct kv_view *v)
         weather_footer(s, v, &tm);
     } else if (weather) {
         fill(s, (struct rect){MARGIN, 622, BODY_WIDTH, 4}, INK);
-        const char *msg = v->weather_error == 3 ? "Weather authentication failed. Check api_key." :
+        const char *msg = v->weather_limit_reached ? "Monthly weather API limit reached." :
+                          !v->weather_usage_available || v->weather_error == KV_WEATHER_USAGE_ERROR ?
+                          "Weather API usage unavailable." :
+                          v->weather_error == 3 ? "Weather authentication failed. Check api_key." :
                           v->weather_error ? "Weather unavailable. Will retry automatically." : "Updating weather...";
         label(s, (struct rect){MARGIN, 626, BODY_WIDTH, 120}, msg, 33, MUTED, false, CENTER);
     }

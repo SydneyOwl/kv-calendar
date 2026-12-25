@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define SETTINGS_PATH "prefs.dat"
@@ -37,6 +38,7 @@ struct kv_settings kv_load_settings(int default_interval)
 {
     struct kv_settings settings = {
         .weather = true, .weather_minutes = 30, .utc_offset_minutes = KV_ZONE_DEVICE,
+        .weather_monthly_limit = KV_DEFAULT_WEATHER_MONTHLY_LIMIT,
         .interval_seconds = default_interval, .light = -1, .pressure = -1,
         .refresh_mode = KV_REFRESH_GC16, .full_refresh_minutes = KV_DEFAULT_FULL_REFRESH,
     };
@@ -104,6 +106,8 @@ struct kv_settings kv_load_settings(int default_interval)
         if (strcmp(name, "weather_minutes") == 0 &&
             (value == 15 || value == 30 || value == 60 || value == 120))
             settings.weather_minutes = (int)value;
+        if (strcmp(name, "weather_monthly_limit") == 0 && value >= 0 && value <= KV_MAX_WEATHER_MONTHLY_LIMIT)
+            settings.weather_monthly_limit = (int)value;
         if (strcmp(name, "utc_offset_minutes") == 0 &&
             value >= KV_ZONE_MIN && value <= KV_ZONE_MAX && value % 15 == 0)
             settings.utc_offset_minutes = (int)value;
@@ -135,6 +139,7 @@ bool kv_save_settings(const struct kv_settings *settings)
              fprintf(file, "h12=%d\nsunday=%d\nweather=%d\nfahrenheit=%d\nweather_minutes=%d\n",
                      settings->h12, settings->sunday, settings->weather, settings->fahrenheit,
                      settings->weather_minutes) >= 0 &&
+             fprintf(file, "weather_monthly_limit=%d\n", settings->weather_monthly_limit) >= 0 &&
              (settings->utc_offset_minutes == KV_ZONE_DEVICE ||
               fprintf(file, "utc_offset_minutes=%d\n", settings->utc_offset_minutes) >= 0) &&
              (settings->light < 0 || fprintf(file, "light=%d\n", settings->light) >= 0) &&
@@ -150,4 +155,21 @@ bool kv_save_settings(const struct kv_settings *settings)
         return true;
     unlink(temporary);
     return false;
+}
+
+uint32_t kv_weather_month(void)
+{
+    time_t now = time(NULL);
+    struct tm local;
+    if (now == (time_t)-1 || !localtime_r(&now, &local))
+        return 0;
+    int64_t year = 1900LL + local.tm_year;
+    if (year < 1 || year > 9999)
+        return 0;
+    return (uint32_t)(year * 100 + local.tm_mon + 1);
+}
+
+uint32_t kv_weather_monthly_limit(void)
+{
+    return (uint32_t)kv_load_settings(KV_DEFAULT_INTERVAL).weather_monthly_limit;
 }
