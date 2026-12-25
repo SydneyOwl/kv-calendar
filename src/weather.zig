@@ -7,6 +7,10 @@ const Text = []const u8;
 const cache_path = "weather.dat";
 const max_body = 256 * 1024;
 
+extern fn kv_weather_log_start(endpoint: [*:0]const u8) void;
+extern fn kv_weather_log_status(http: c_int) void;
+extern fn kv_weather_log_end(reason: ?[*:0]const u8) void;
+
 // Keep the C ABI in sync with weather.h. No pointers cross worker boundaries.
 const Weather = extern struct {
     updated_at: i64,
@@ -29,6 +33,9 @@ const Weather = extern struct {
     attribution: [512]u8,
     aqi_display: [32]u8,
     aqi_category: [64]u8,
+    hourly_stale: bool,
+    air_stale: bool,
+    daily_stale: bool,
 };
 
 const Metadata = struct { attributions: []const Text = &.{} };
@@ -144,6 +151,10 @@ fn airLabel(comptime field: Text, value: ?Text) Text {
 }
 
 const Product = enum { current, hourly, air, daily };
+const hourly_period = 3600;
+const air_period = 3600;
+const daily_period = 6 * 3600;
+
 fn due(last: i64, now: i64, period: i64) bool {
     return last <= 0 or last > now or now - last >= period;
 }
@@ -186,9 +197,9 @@ const Cache = struct {
         var scratch: Weather = undefined;
         return switch (product) {
             .current => true,
-            .hourly => due(self.hourly_at, now, 3600),
-            .air => due(self.air_at, now, 3600),
-            .daily => due(self.daily_at, now, 21600) or !(self.applyDaily(now, &scratch) catch false),
+            .hourly => due(self.hourly_at, now, hourly_period),
+            .air => due(self.air_at, now, air_period),
+            .daily => due(self.daily_at, now, daily_period) or !(self.applyDaily(now, &scratch) catch false),
         };
     }
 
@@ -269,6 +280,11 @@ const Cache = struct {
         out.sunrise = -1;
         out.sunset = -1;
         _ = try self.applyDaily(now, &out);
+        // Keep usable values visible. Missing data and yesterday's forecast
+        // already have their own placeholders in the calendar.
+        out.hourly_stale = out.pop >= 0 and self.needs(.hourly, now);
+        out.air_stale = out.aqi >= 0 and self.needs(.air, now);
+        out.daily_stale = out.daily_at != 0 and due(out.daily_at, now, daily_period);
         const sources = [_]Metadata{
             if (self.current) |cur| cur.metadata else .{},
             self.hourly_refs,
@@ -314,28 +330,37 @@ export fn kv_weather_read(out: *Weather) bool {
     return true;
 }
 
+fn checkStatus(status: std.http.Status) !void {
+    switch (status) {
+        .ok => {},
+        .unauthorized, .forbidden => return error.Unauthorized,
+        .too_many_requests => return error.TooManyRequests,
+        else => switch (status.class()) {
+            .redirect => return error.UnexpectedRedirect,
+            .server_error => return error.ServerError,
+            else => return error.HttpStatus,
+        },
+    }
+}
+
 const Session = struct {
     allocator: Allocator,
     client: *std.http.Client,
     options: config.Weather,
 
-    fn get(self: Session, path: Text) !Text {
-        const url = try std.fmt.allocPrint(self.allocator, "https://{s}/{s}", .{ self.options.host, path });
-        const uri = try config.httpsUri(url);
+    fn get(self: Session, uri: std.Uri) !Text {
         const headers = [_]std.http.Header{.{ .name = "X-QW-Api-Key", .value = self.options.key }};
-        // Creating the request can already attempt DNS, TCP and TLS.
-        if (!(usage.reserveAttempt() catch return error.WeatherUsageUnavailable))
-            return error.MonthlyLimitReached;
         var req = try self.client.request(.GET, uri, .{
-            .redirect_behavior = .not_allowed,
+            // Return 3xx to us for logging. Never follow a redirect with the key.
+            .redirect_behavior = .unhandled,
             .extra_headers = &headers,
             .headers = .{ .accept_encoding = .{ .override = "gzip" } },
         });
         defer req.deinit();
         try req.sendBodiless();
         var response = try req.receiveHead(&.{});
-        if (response.head.status == .unauthorized or response.head.status == .forbidden) return error.Unauthorized;
-        if (response.head.status != .ok) return error.HttpStatus;
+        kv_weather_log_status(@intFromEnum(response.head.status));
+        try checkStatus(response.head.status);
         if (response.head.content_length) |len| if (len > max_body) return error.ResponseTooLong;
         var chunk: [64]u8 = undefined;
         var decompress: std.http.Decompress = undefined;
@@ -352,7 +377,7 @@ const Session = struct {
     }
 
     fn fetch(self: Session, product: Product, now: i64, cache: *Cache) !void {
-        const endpoint: Text = switch (product) {
+        const endpoint: [:0]const u8 = switch (product) {
             .current => "weather/v1/current",
             .daily => "weather/v1/daily",
             .hourly => "weather/v1/hourly",
@@ -364,10 +389,17 @@ const Session = struct {
             .hourly => "&localTime=true&hours=24",
             .current => "&localTime=true",
         };
-        const path = try std.fmt.allocPrint(self.allocator, "{s}/{d:.2}/{d:.2}?lang=en{s}", .{
-            endpoint, self.options.latitude, self.options.longitude, query,
+        const url = try std.fmt.allocPrint(self.allocator, "https://{s}/{s}/{d:.2}/{d:.2}?lang=en{s}", .{
+            self.options.host, endpoint, self.options.latitude, self.options.longitude, query,
         });
-        try cache.apply(self.allocator, product, try self.get(path), now);
+        const uri = try config.httpsUri(url);
+        // Creating the request can already attempt DNS, TCP and TLS.
+        if (!(usage.reserveAttempt() catch return error.WeatherUsageUnavailable))
+            return error.MonthlyLimitReached;
+        kv_weather_log_start(endpoint.ptr);
+        errdefer |err| kv_weather_log_end(@errorName(err).ptr);
+        try cache.apply(self.allocator, product, try self.get(uri), now);
+        kv_weather_log_end(null);
     }
 };
 
@@ -414,6 +446,16 @@ pub fn download(comptime loadCertificates: anytype) c_int {
     return refresh(loadCertificates) catch 1;
 }
 
+test "weather HTTP failures have specific reasons and preserve authentication handling" {
+    try checkStatus(.ok);
+    try std.testing.expectError(error.UnexpectedRedirect, checkStatus(.found));
+    try std.testing.expectError(error.Unauthorized, checkStatus(.unauthorized));
+    try std.testing.expectError(error.Unauthorized, checkStatus(.forbidden));
+    try std.testing.expectError(error.TooManyRequests, checkStatus(.too_many_requests));
+    try std.testing.expectError(error.ServerError, checkStatus(.bad_gateway));
+    try std.testing.expectError(error.HttpStatus, checkStatus(.bad_request));
+}
+
 test "independent updates, local day and rolling rain window" {
     const expect = std.testing.expect;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -458,4 +500,45 @@ test "independent updates, local day and rolling rain window" {
     try expect(!restored.needs(.daily, now + 21599) and restored.needs(.daily, now + 21600));
     try expect((try restored.render(now + 3600)).pop == 80);
     try expect((try restored.render(now + 14 * 3600)).daily_at == 0);
+}
+
+test "a failed AQI refresh does not age the observation, rain or daily forecast" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const expect = std.testing.expect;
+    const now = try instant("2026-12-25T16:08+08:00");
+    const daily =
+        \\{"metadata":{},"days":[{"forecastStartTime":"2026-12-25T00:00+08:00","forecastEndTime":"2026-12-26T00:00+08:00",
+        \\"temperatureMax":{"value":20},"temperatureMin":{"value":13}}]}
+    ;
+    var cache: Cache = .{
+        .source = @splat(0),
+        .hourly = &.{.{ .at = now + 4000, .probability = 0 }},
+        .hourly_at = 1798185593,
+        .air_at = 1798181985,
+        .aqi = 61,
+    };
+    try cache.apply(a, .daily, daily, 1798162431);
+    try cache.apply(a, .current,
+        \\{"metadata":{},"temperature":{"value":15},"feelsLike":{"value":12},"condition":{"code":305,"text":"Light Rain"},
+        \\"humidity":0.96,"wind":{"direction":{"compass":"NE"},"speed":{"value":5.8}}}
+    , 1798185590);
+    try std.testing.expectError(error.NoAir, cache.apply(a, .air, "{\"metadata\":{},\"indexes\":[]}", now));
+    const partial = try cache.render(now);
+    try expect(partial.updated_at == 1798185590 and partial.temp == 15);
+    try expect(partial.air_stale and partial.aqi == 61 and partial.daily_stale and partial.high == 20);
+    try expect(!partial.hourly_stale and partial.pop == 0);
+
+    try cache.apply(a, .daily, daily, now);
+    const only_air = try cache.render(now);
+    try expect(only_air.air_stale and !only_air.daily_stale and !only_air.hourly_stale);
+    try cache.apply(a, .air,
+        \\{"metadata":{},"indexes":[{"code":"cn-mee","aqi":42}]}
+    , now);
+    const hourly_due = try cache.render(cache.hourly_at + 3600);
+    try expect(hourly_due.hourly_stale and !hourly_due.air_stale and !hourly_due.daily_stale);
+    const tomorrow = try cache.render(try instant("2026-12-26T00:00+08:00"));
+    try expect(tomorrow.daily_at == 0 and !tomorrow.daily_stale);
+    try expect(tomorrow.pop == -1 and !tomorrow.hourly_stale);
 }

@@ -128,7 +128,7 @@ struct kv_view {
     int auth_status;
     bool unlocked, sources_open;
     bool remote_ready, weather_ready;
-    int weather_error; /* Worker result, 0 when current. */
+    int weather_error; /* Whole worker result, independent of observation age. */
     uint32_t weather_usage_month, weather_attempts;
     int weather_limit_input;
     bool weather_usage_available, weather_limit_reached;

@@ -13,6 +13,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/input.h>
 #include <poll.h>
 #include <signal.h>
@@ -34,6 +35,9 @@
 #define FETCH_TIMEOUT_MS 30000
 #define FETCH_WORKER_ARG "--sync-worker"
 #define WEATHER_WORKER_ARG "--weather-worker"
+#ifndef WEATHER_LOG_PATH
+#define WEATHER_LOG_PATH "/tmp/kindle-weather.log"
+#endif
 #define SESSION_TIMEOUT_MS 120000
 #ifdef KV_DESKTOP
 #define LOCK_PATH "/tmp/kv-app-desktop.lock"
@@ -161,6 +165,8 @@ struct app {
     struct stat calendar;
     bool has_calendar, dirty;
     pid_t fetcher;
+    int weather_progress; /* Read end of the weather worker's status pipe, or -1. */
+    int64_t weather_started;
     int64_t next_fetch;
     unsigned sync_failures;
     int64_t draw_retry;
@@ -273,6 +279,100 @@ static int64_t now_ms(void)
         clock_gettime(CLOCK_MONOTONIC, &time) == -1)
         return 0;
     return (int64_t)time.tv_sec * 1000 + time.tv_nsec / 1000000;
+}
+
+struct weather_request {
+    int64_t started;
+    int http;
+    char endpoint[32];
+};
+
+/* The worker only supplies fixed endpoint names and Zig error names. Never
+ * include the request URL, headers, or response body in the log. */
+static void log_weather(const struct weather_request *request, const char *error)
+{
+    char stamp[40], status[12] = "-", line[256];
+    time_t now = time(NULL);
+    struct tm local;
+    if (!localtime_r(&now, &local) || !strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S%z", &local))
+        return;
+    if (request->http)
+        snprintf(status, sizeof(status), "%d", request->http);
+    int n = snprintf(line, sizeof(line), "%s endpoint=%s elapsed_ms=%lld http=%s error=%s\n",
+                     stamp, request->endpoint, (long long)(now_ms() - request->started),
+                     status, error ? error : "-");
+    if (n <= 0 || (size_t)n >= sizeof(line))
+        return;
+
+    int flags = O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    int fd = open(WEATHER_LOG_PATH, flags, 0600);
+    if (fd < 0)
+        return;
+    struct stat st;
+    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid != geteuid()) {
+        close(fd);
+        return;
+    }
+    if (st.st_size + n > 64 * 1024) {
+        close(fd);
+        if (rename(WEATHER_LOG_PATH, WEATHER_LOG_PATH ".1") < 0)
+            return;
+        fd = open(WEATHER_LOG_PATH, flags | O_EXCL, 0600);
+        if (fd < 0)
+            return;
+    }
+    (void)write(fd, line, (size_t)n);
+    close(fd);
+}
+
+/* Only the single-threaded weather worker sets these. At most three small
+ * snapshots per endpoint fit in the pipe without needing a UI poll handler. */
+static int progress_fd = -1;
+static struct weather_request active_request;
+
+static void send_weather_progress(void)
+{
+    if (progress_fd >= 0)
+        (void)write(progress_fd, &active_request, sizeof(active_request));
+}
+
+void kv_weather_log_start(const char *endpoint)
+{
+    active_request = (struct weather_request){.started = now_ms()};
+    snprintf(active_request.endpoint, sizeof(active_request.endpoint), "%s", endpoint);
+    send_weather_progress();
+}
+
+void kv_weather_log_status(int http)
+{
+    active_request.http = http;
+    send_weather_progress();
+}
+
+void kv_weather_log_end(const char *error)
+{
+    log_weather(&active_request, error);
+    active_request = (struct weather_request){0};
+    send_weather_progress();
+}
+
+/* SIGKILL bypasses worker cleanup. Recover the in-flight endpoint and any
+ * HTTP response code received before the body stalled. */
+static void close_weather_progress(struct app *app, const char *error)
+{
+    int fd = app->weather_progress;
+    if (error) {
+        struct weather_request last = {0}, next;
+        while (fd >= 0 && read(fd, &next, sizeof(next)) == sizeof(next))
+            last = next;
+        if (last.endpoint[0])
+            log_weather(&last, error);
+        else if (!app->fetch_deadline)
+            log_weather(&(struct weather_request){app->weather_started, 0, "worker"}, error);
+    }
+    if (fd >= 0)
+        close(fd);
+    app->weather_progress = -1;
 }
 
 static int64_t queue_deadline(int64_t expires)
@@ -768,6 +868,8 @@ static void cancel_fetch(struct app *app)
     if (app->fetcher > 0) {
         (void)kill(-app->fetcher, SIGKILL);
         while (waitpid(app->fetcher, NULL, 0) == -1 && errno == EINTR) {}
+        if (!app->settings.remote)
+            close_weather_progress(app, "Cancelled");
         cleanup_fetch(app->fetcher);
         app->fetcher = 0;
     }
@@ -887,6 +989,11 @@ static void start_fetch(struct app *app)
     }
     const int64_t now = now_ms();
     app->next_fetch = now + sync_delay_ms(app);
+    int progress[2] = {-1, -1};
+    if (!app->settings.remote) {
+        app->weather_started = now;
+        (void)pipe2(progress, O_NONBLOCK | O_CLOEXEC);
+    }
     pid_t parent = getpid();
     pid_t child = fork();
     if (child == 0) {
@@ -897,11 +1004,22 @@ static void start_fetch(struct app *app)
         /* Re-exec the same program so the worker closes the UI's CLOEXEC descriptors. */
         if (app->settings.remote)
             execl("/proc/self/exe", "kv-app", FETCH_WORKER_ARG, app->views.selected, (char *)NULL);
-        else
-            execl("/proc/self/exe", "kv-app", WEATHER_WORKER_ARG, (char *)NULL);
+        else {
+            char descriptor[16];
+            if (progress[1] >= 0 && fcntl(progress[1], F_SETFD, 0) == 0) {
+                snprintf(descriptor, sizeof(descriptor), "%d", progress[1]);
+                execl("/proc/self/exe", "kv-app", WEATHER_WORKER_ARG, descriptor, (char *)NULL);
+            } else {
+                execl("/proc/self/exe", "kv-app", WEATHER_WORKER_ARG, (char *)NULL);
+            }
+        }
         _exit(127);
     }
+    if (progress[1] >= 0)
+        close(progress[1]);
     if (child < 0) {
+        if (progress[0] >= 0)
+            close(progress[0]);
         if (!app->settings.remote) {
             finish_weather(app, FETCH_FAILED);
             return;
@@ -913,6 +1031,7 @@ static void start_fetch(struct app *app)
     }
     (void)setpgid(child, child);
     app->fetcher = child;
+    app->weather_progress = progress[0];
     app->fetch_deadline = now_ms() + FETCH_TIMEOUT_MS;
     if (!app->settings.remote)
         return;
@@ -932,6 +1051,8 @@ static void start_fetch(struct app *app)
 
 static void reap_fetch(struct app *app, int result)
 {
+    if (!app->settings.remote)
+        close_weather_progress(app, app->fetch_deadline ? NULL : "WorkerTimeout");
     cleanup_fetch(app->fetcher);
     app->fetcher = 0;
     app->fetch_deadline = 0;
@@ -2276,8 +2397,11 @@ static void earlier(int64_t *deadline, int64_t next)
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && strcmp(argv[1], WEATHER_WORKER_ARG) == 0)
+    if ((argc == 2 || argc == 3) && strcmp(argv[1], WEATHER_WORKER_ARG) == 0) {
+        if (argc == 3)
+            progress_fd = parse_number(argv[2], 3, INT_MAX);
         return kv_download_weather();
+    }
     if (argc == 3 && strcmp(argv[1], FETCH_WORKER_ARG) == 0)
         return run_fetch_worker(argv[2]);
 #ifdef KV_OTA
@@ -2370,6 +2494,7 @@ int main(int argc, char **argv)
         return check_startup_failure(resumed, argv);
     struct app app = {
         .settings = kv_load_settings(options.interval), .views.selected = "calendar", .dirty = true,
+        .weather_progress = -1,
 #ifdef KV_OTA
         .argc = argc, .argv = argv,
 #endif

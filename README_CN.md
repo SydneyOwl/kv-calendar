@@ -58,6 +58,17 @@ location=116.41,39.92
 | `/weather/v1/daily` | 当天最高和最低温、日出及日落 | 缓存满 6 小时，或缺少当天的预报 |
 | `/airquality/v1/current` | 实时空气质量指数 AQI | 缓存满 1 小时或暂无缓存 |
 
+日历底部的 `Updated` 时间只对应实时天气。实时天气超过所设的更新间隔时会显示 `Outdated`。降雨概率、AQI 和每日预报各自按上表判断是否过期。仍可用的旧值会保留，项目名旁的 `*` 和底部的 `* Stale` 提醒你这些值已过期。跨日后不会沿用前一天的最高温、最低温或日出日落时间。
+
+在 Kindle 的 **Tools → Local Terminal** 中运行 `tail -n 20 /tmp/kindle-weather.log` 可查看最近的天气请求。每条记录包含设备时间、接口、耗时（毫秒）、HTTP 状态码和错误原因。下面的示例中，实时天气请求成功，AQI 请求超时。
+
+```text
+2026-12-25T15:59:53+0800 endpoint=weather/v1/current elapsed_ms=2850 http=200 error=-
+2026-12-25T16:00:20+0800 endpoint=airquality/v1/current elapsed_ms=24120 http=- error=WorkerTimeout
+```
+
+`http=-` 表示未取得 HTTP 状态码，`error=-` 表示请求和数据解析成功。整轮刷新共用 30 秒。达到时限时，`WorkerTimeout` 会标明当时正在请求的接口和该接口已用的时间。日志不包含密钥、坐标或响应正文。日志达到 64 KiB 后轮换，保留上一份 `/tmp/kindle-weather.log.1`。重启可能清空这些临时文件。
+
 四个接口都属于和风天气的「天气和基础服务」，合计计入每个自然月前 **50,000 次**的免费额度。单台 Kindle 全天运行、按默认 30 分钟更新且缓存正常时，预计约 **100 次／天、3,000 次／30 天**。关闭天气后，本地日历的天气请求量为 0。[和风天气定价](https://dev.qweather.com/docs/finance/pricing/#天气和基础服务) · [控制台数据统计](https://console.qweather.com/statistic) · [API Key 用量限制](https://dev.qweather.com/docs/configuration/authentication/)
 
 ### 远程模式（Remote）

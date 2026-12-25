@@ -167,7 +167,8 @@ static void weather_footer(struct surface *s, const struct kv_view *v, const str
     const struct kv_weather *w = v->weather;
     const struct kv_settings *p = v->settings;
     struct tm last = display_time((time_t)w->updated_at, p->utc_offset_minutes);
-    bool stale = v->weather_error || v->now - w->updated_at > p->weather_minutes * 60;
+    /* A later request can fail or time out after the observation was saved. */
+    bool stale = w->updated_at > v->now || v->now - w->updated_at > p->weather_minutes * 60;
     bool usage_error = !v->weather_usage_available || v->weather_error == KV_WEATHER_USAGE_ERROR;
     bool paused = v->weather_limit_reached || usage_error;
     char stamp[64], date[24] = "", clock[24];
@@ -182,9 +183,18 @@ static void weather_footer(struct surface *s, const struct kv_view *v, const str
     label(s, sources_link, "QWeather", 25, MUTED, false, LEFT);
     info_icon(s, sources_link.x + measure("QWeather", 25, false) + 30,
               sources_link.y + sources_link.height / 2 + 1, 16);
-    label(s, (struct rect){MARGIN + sources_link.width,sources_link.y,
-                           BODY_WIDTH - sources_link.width,sources_link.height},
-          stamp, 25, paused || stale ? INK : MUTED, paused || stale, RIGHT);
+    struct rect status = {MARGIN + sources_link.width,sources_link.y,
+                          BODY_WIDTH - sources_link.width,sources_link.height};
+    if (w->hourly_stale || w->air_stale || w->daily_stale) {
+        label(s, status, "* Stale", 25, INK, false, LEFT);
+        int legend = measure("* Stale", 25, false) + 16;
+        status.x += legend;
+        status.width -= legend;
+    }
+    int size = 25;
+    while (size > 19 && measure(stamp, size, paused || stale) > status.width)
+        --size;
+    label(s, status, stamp, size, paused || stale ? INK : MUTED, paused || stale, RIGHT);
 }
 
 enum { SOURCE_WIDTH = BODY_WIDTH - 86, SOURCE_SIZE = 31, SOURCE_ROW = 37, SOURCE_ROWS = 19 };
@@ -372,7 +382,8 @@ static void conditions(struct surface *s, const struct kv_weather *w, bool f, in
     snprintf(number, sizeof(number), "%d", temperature(w->temp, f));
     snprintf(low, sizeof(low), "%d°", temperature(w->low, f));
     snprintf(high, sizeof(high), "%d°", temperature(w->high, f));
-    struct metric lo = {"Low", low, 0}, hi = {"High", high, 0};
+    struct metric lo = {w->daily_stale ? "Low*" : "Low", low, 0};
+    struct metric hi = {w->daily_stale ? "High*" : "High", high, 0};
     int end = KV_WIDTH - MARGIN;
     if (w->daily_at) {
         int size = 30;
@@ -422,7 +433,8 @@ static void weather_band(struct surface *s, const struct kv_view *v)
     snprintf(humidity, sizeof(humidity), "%d%%", w->humidity);
     snprintf(wind, sizeof(wind), "%d km/h", w->wind_speed);
     struct metric metrics[] = {
-        {"Feels like", feels, 0}, {"Rain (12h)", rain, 0}, {"Humidity", humidity, 0},
+        {"Feels like", feels, 0}, {w->hourly_stale ? "Rain (12h)*" : "Rain (12h)", rain, 0},
+        {"Humidity", humidity, 0},
         {strlen(w->wind_dir) <= 5 ? w->wind_dir : "Wind", wind, 0},
     };
     metric_row(s, (top + first + split) / 2 - 3, metrics, 4);
@@ -440,7 +452,9 @@ static void weather_band(struct surface *s, const struct kv_view *v)
         snprintf(air + n, sizeof(air) - n, " %s", w->aqi_category);
     }
     struct metric sun[] = {
-        {"Sunrise", rise, WEATHER_SUNRISE}, {"Sunset", set, WEATHER_SUNSET}, {"AQI", air, 0},
+        {w->daily_stale && w->sunrise >= 0 ? "Sunrise*" : "Sunrise", rise, WEATHER_SUNRISE},
+        {w->daily_stale && w->sunset >= 0 ? "Sunset*" : "Sunset", set, WEATHER_SUNSET},
+        {w->air_stale ? "AQI*" : "AQI", air, 0},
     };
     metric_row(s, (split + bottom) / 2, sun, 3);
 }

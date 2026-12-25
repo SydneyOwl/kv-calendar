@@ -55,6 +55,17 @@ With weather enabled, the app requests these QWeather endpoints according to the
 | `/weather/v1/daily` | Today’s high and low temperatures, sunrise, and sunset | When the cache reaches six hours or is missing today’s forecast |
 | `/airquality/v1/current` | Current air quality index (AQI) | When the cache reaches one hour or is empty |
 
+The calendar's `Updated` time tracks the current conditions. It changes to `Outdated` when that observation is older than the selected update interval. Rain, AQI and daily forecasts age independently as shown above. The calendar keeps usable older values and marks their labels with `*`, explained by `* Stale` in the footer. Yesterday's high, low, sunrise and sunset disappear when the forecast day ends.
+
+Run `tail -n 20 /tmp/kindle-weather.log` in **Tools → Local Terminal** to see recent requests. Each entry shows device time, endpoint, elapsed milliseconds, HTTP status and error. These sample entries show a successful observation and an AQI timeout.
+
+```text
+2026-12-25T15:59:53+0800 endpoint=weather/v1/current elapsed_ms=2850 http=200 error=-
+2026-12-25T16:00:20+0800 endpoint=airquality/v1/current elapsed_ms=24120 http=- error=WorkerTimeout
+```
+
+`http=-` means no HTTP status was available. `error=-` means the request and parsing succeeded. All requests in a refresh share a 30-second deadline. If the worker times out, `WorkerTimeout` identifies the active endpoint and how long that request ran. Logs omit API keys, coordinates and response bodies. At 64 KiB the log rotates to `/tmp/kindle-weather.log.1`, keeping one previous file. A reboot may clear both files.
+
 All four endpoints share the **50,000 free requests per calendar month** under QWeather’s Weather and Basic Services. A Kindle running around the clock with the default 30-minute interval and a working cache uses about **100 requests per day**, or **3,000 per 30 days**. With weather off, the local calendar makes no weather requests. [QWeather pricing](https://dev.qweather.com/en/docs/finance/pricing/) · [Console usage statistics](https://console.qweather.com/statistic) · [API key usage limits](https://dev.qweather.com/en/docs/configuration/authentication/)
 
 ### Remote mode
