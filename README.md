@@ -113,7 +113,7 @@ If a single `eips` call takes longer than 10 seconds, the app sends a kill signa
 
 ### Start the dedicated calendar at boot
 
-At startup, the Kindle turns off the screensaver, stops the stock interface and some background services including automatic updates, and enables PagePress before launching the calendar.
+At boot the preparation job waits up to 60 seconds for the script, executable and configuration. It checks for `eips` and runs `kv-app --help` before disabling the screensaver, stopping the stock interface and some background services including automatic updates, and enabling PagePress. If Upstart reports a calendar job failure after preparation, the job tries to restore the screensaver, X and the stock interface. Follow the recovery steps below to restore the other services.
 
 1. Copy the entire `deploy/` folder from the ZIP or the repository to the Kindle so its contents are under `/mnt/us/kindle-calendar/deploy/`.
 2. Run the following commands in the Kindle’s root shell. These install the script that keeps the calendar screen active and both required Upstart jobs, then mount the system partition read-only again.
