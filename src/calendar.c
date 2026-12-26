@@ -162,13 +162,19 @@ static void info_icon(struct surface *s, int x, int y, int radius)
     fill(s, (struct rect){x - 2,y - 1,5,10}, INK);
 }
 
+static bool observation_stale(const struct kv_view *v, time_t now)
+{
+    int64_t updated = v->weather->updated_at;
+    return updated > now || now - updated > v->settings->weather_minutes * 60;
+}
+
 static void weather_footer(struct surface *s, const struct kv_view *v, const struct tm *today)
 {
     const struct kv_weather *w = v->weather;
     const struct kv_settings *p = v->settings;
     struct tm last = display_time((time_t)w->updated_at, p->utc_offset_minutes);
     /* A later request can fail or time out after the observation was saved. */
-    bool stale = w->updated_at > v->now || v->now - w->updated_at > p->weather_minutes * 60;
+    bool stale = observation_stale(v, v->now);
     bool usage_error = !v->weather_usage_available || v->weather_error == KV_WEATHER_USAGE_ERROR;
     bool paused = v->weather_limit_reached || usage_error;
     char stamp[64], date[24] = "", clock[24];
@@ -459,6 +465,19 @@ static void weather_band(struct surface *s, const struct kv_view *v)
     metric_row(s, (split + bottom) / 2, sun, 3);
 }
 
+/* Both clock layouts end above the date and the source dialog. The crop
+ * must include complete 8-row eips blocks, including the AM/PM label. */
+int local_minute_height(const struct kv_view *v, time_t previous)
+{
+    int offset = v->settings->utc_offset_minutes;
+    struct tm last = display_time(previous, offset), now = display_time(v->now, offset);
+    if (last.tm_year != now.tm_year || last.tm_yday != now.tm_yday)
+        return KV_HEIGHT;
+    if (!has_weather(v))
+        return 448;
+    return observation_stale(v, previous) != observation_stale(v, v->now) ? KV_HEIGHT : 352;
+}
+
 void draw_local(struct surface *s, const struct kv_view *v)
 {
     const struct kv_settings *p = v->settings;
@@ -467,6 +486,8 @@ void draw_local(struct surface *s, const struct kv_view *v)
     bool data = has_weather(v);
     battery(s, v, 60);
     clock_face(s, &tm, !data, p->h12);
+    if (s->height < KV_HEIGHT)
+        return;
     month_grid(s, &tm, data ? 832 : weather ? 749 : 622, p->sunday);
     if (data && v->sources_open) {
         draw_sources(s, v->weather);

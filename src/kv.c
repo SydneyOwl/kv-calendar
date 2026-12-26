@@ -2463,9 +2463,13 @@ static void update_clock(struct app *app, int64_t now)
     int level = kv_battery_level();
     if (level >= 0)
         snprintf(app->device.battery, sizeof(app->device.battery), "%d", level);
-    if (app->settings.weather && app->view.weather_ready)
+    if (app->settings.weather && app->view.weather_ready) {
+        struct kv_weather old = app->weather;
         load_weather(app);
-    app->partial_updates |= KV_UPDATE_LOCAL;
+        if (memcmp(&old, &app->weather, sizeof(old)) != 0)
+            app->partial_updates |= KV_UPDATE_LOCAL;
+    }
+    app->partial_updates |= KV_UPDATE_MINUTE;
 }
 
 static void earlier(int64_t *deadline, int64_t next)

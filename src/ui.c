@@ -1710,6 +1710,7 @@ static int present_surface(const struct surface *surface, const char *workdir,
 /* Keep exactly one reference image for views with changing content. The
  * reference is valid only after all eips updates completed successfully. */
 static uint8_t *previous_frame;
+static time_t previous_frame_time;
 
 static bool track_frame(const struct kv_view *view)
 {
@@ -1759,12 +1760,12 @@ static int present_crop(const struct kv_view *view, const uint8_t *rows,
     return result;
 }
 
-static int present_changes(const struct kv_view *view, const uint8_t *rows)
+static int present_changes(const struct kv_view *view, const uint8_t *rows, int height)
 {
     /* Keep distant changes (e.g. battery, minutes, navigation) independent,
      * without spawning eips for each line or segment of a digit. */
     int left = KV_WIDTH, right = 0, top = 0, bottom = 0;
-    for (int y = 0; y < KV_HEIGHT; ++y) {
+    for (int y = 0; y < height; ++y) {
         const uint8_t *a = rows + y * SCANLINE + 1;
         const uint8_t *b = previous_frame + y * SCANLINE + 1;
         if (!memcmp(a, b, KV_WIDTH))
@@ -1821,9 +1822,10 @@ int kv_draw(struct kv_view *view, struct kv_calendar_links *links)
     int result = present_surface(&surface, view->workdir, view->refresh_mode,
                                  view->full_refresh && !footer_only);
     if (!footer_only && track_frame(view)) {
-        if (result == 0)
+        if (result == 0) {
             previous_frame = surface.rows;
-        else
+            previous_frame_time = view->now;
+        } else
             discard_frame(surface.rows);
     } else {
         free(surface.rows);
@@ -1839,17 +1841,25 @@ int kv_draw_partial(const struct kv_view *view, unsigned updates)
     if (diff && !previous_frame)
         return -1; /* Request a full repaint. */
     struct surface surface;
-    if (!create_surface(&surface, diff ? 0 : KV_NAV_Y, diff ? KV_HEIGHT : NAV_HEIGHT, view->refresh_mode))
+    int height = diff ? KV_HEIGHT : NAV_HEIGHT;
+    if (updates == KV_UPDATE_MINUTE && view->page == KV_CALENDAR && !view->settings->remote)
+        height = local_minute_height(view, previous_frame_time);
+    if (!create_surface(&surface, diff ? 0 : KV_NAV_Y, height, view->refresh_mode))
         return -1;
     draw_page(&surface, view, !diff);
-    int result = diff ? present_changes(view, surface.rows) :
+    int result = diff ? present_changes(view, surface.rows, height) :
                         present_surface(&surface, view->workdir, view->refresh_mode, false);
-    if (!diff)
+    if (!diff || height < KV_HEIGHT) {
+        if (diff && result == 0)
+            memcpy(previous_frame, surface.rows, (size_t)height * SCANLINE);
         free(surface.rows);
-    else if (result == 0)
+    } else if (result == 0) {
         replace_frame(surface.rows);
-    else
+    } else {
         discard_frame(surface.rows);
+    }
+    if (diff && result == 0)
+        previous_frame_time = view->now;
     return result;
 }
 

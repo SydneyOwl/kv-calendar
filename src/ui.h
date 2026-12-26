@@ -164,6 +164,7 @@ enum kv_partial_update {
     KV_UPDATE_DEVICE_SYNC = 1 << 1,
     KV_UPDATE_LOCAL = 1 << 2, /* Repaint changed clock/date/weather/battery only. */
     KV_UPDATE_INPUT = 1 << 3, /* Password or terminal. */
+    KV_UPDATE_MINUTE = 1 << 4, /* Only wall time and battery may have changed. */
 };
 
 int kv_draw(struct kv_view *view, struct kv_calendar_links *links);

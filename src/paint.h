@@ -33,6 +33,7 @@ int measure(const char *text, int size, bool bold);
 size_t line_length(const char *text, int width, int size, bool bold, bool whole_words);
 void battery(struct surface *s, const struct kv_view *view, int y);
 void draw_local(struct surface *s, const struct kv_view *view);
+int local_minute_height(const struct kv_view *view, time_t previous);
 enum kv_action local_hit(const struct kv_view *view, int x, int y);
 void zone_name(char *out, size_t size, int minutes);
 
