@@ -56,12 +56,30 @@ static void test_queue_navigation(void)
     CHECK(!strcmp(app.views.selected, "sensor-AABBCCDDEEFF"));
 }
 
+static void test_backoff(void)
+{
+    struct app app = {.settings = {.remote = true, .interval_seconds = 60}, .sync_failures = 4};
+    const int64_t last = 123456;
+    app.next_fetch = last + sync_delay_ms(&app);
+    adjust_interval(&app, false);
+    CHECK(app.settings.interval_seconds == 30 && app.next_fetch == last + 480000);
+    app.sync_failures = 12;
+    app.next_fetch = last + sync_delay_ms(&app);
+    adjust_interval(&app, true);
+    CHECK(app.next_fetch == last + SYNC_BACKOFF_MAX_MS);
+    app.next_fetch = 0;
+    adjust_interval(&app, true);
+    CHECK(app.next_fetch == 0);
+    CHECK(unlink("prefs.dat") == 0);
+}
+
 int main(void)
 {
     char temp[] = "/tmp/kv-state.XXXXXX";
     CHECK(mkdtemp(temp) && chdir(temp) == 0);
     test_rollback();
     test_queue_navigation();
+    test_backoff();
     CHECK(chdir("/") == 0 && rmdir(temp) == 0);
     puts("App state tests passed");
     return 0;

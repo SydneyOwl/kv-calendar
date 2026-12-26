@@ -1512,10 +1512,11 @@ static void adjust_interval(struct app *app, bool increase)
     struct kv_settings updated = app->settings;
     updated.interval_seconds = next;
     if (kv_save_settings(&updated)) {
+        int64_t old_delay = sync_delay_ms(app);
         app->settings = updated;
         app->view.sync_interval_seconds = next;
         if (app->next_fetch > 0)
-            app->next_fetch += 1000LL * (next - current);
+            app->next_fetch += sync_delay_ms(app) - old_delay;
         app->view.message = "SETTING SAVED";
     } else {
         app->view.message = "COULD NOT SAVE SETTING";
