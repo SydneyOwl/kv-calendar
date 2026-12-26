@@ -202,6 +202,10 @@ The app uses DejaVu Sans glyphs. The glyphs and their license ship in `latin.bin
 
 Weather icons come from [QWeather Icons v1.8.0](https://github.com/qwd/Icons/releases/tag/v1.8.0) ([MIT License](licenses/LICENSE.QWeather-Icons)). Sunrise, sunset, and location icons come from [Bootstrap Icons v1.13.1](https://github.com/twbs/icons/releases/tag/v1.13.1) ([MIT License](licenses/LICENSE.Bootstrap-Icons)). The app embeds the icons and licenses from `weather-icons.bin`, so they are available during builds and at runtime. To regenerate the icon atlas, follow [make-weather-icons.cjs](tools/make-weather-icons.cjs) to set up Node.js, Sharp, and the two source icon collections.
 
+### Offline tests
+
+Run `zig build test` with Zig 0.15.2 on Linux. The tests use temporary directories and a simulated display, with no Kindle, desktop session or online service required. The timeout test takes about ten seconds. On other systems, use `zig build test-bins` and run `unit`, `app-state`, `calendar-render` and `eips-timeout` from `zig-out/bin/` on Linux, plus `sh tests/boot.sh` from the repository root.
+
 ### Linux desktop preview
 
 Use an X11 or XWayland session with the X11 and libpng development libraries available through `pkg-config`. From the repository root, run the following command.

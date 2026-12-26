@@ -83,6 +83,52 @@ pub fn build(b: *std.Build) !void {
         .linkage = if (desktop) .dynamic else .static,
     });
     b.installArtifact(app);
+    addTests(b);
+}
+
+fn addTests(b: *std.Build) void {
+    const target = b.resolveTargetQuery(.{ .os_tag = .linux, .abi = .musl });
+    const tests = b.step("test", "Run offline tests on Linux");
+    const bins = b.step("test-bins", "Cross-compile the Linux test binaries");
+    const hooks = b.addWriteFiles();
+    const unit = b.addTest(.{
+        .name = "unit",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/download.zig"),
+            .target = target,
+            .optimize = .ReleaseSafe,
+            .link_libc = true,
+            .single_threaded = true,
+        }),
+    });
+    unit.root_module.addAnonymousImport("build-config", .{ .root_source_file = hooks.add("test-config.zig",
+        \\pub const tag: [:0]const u8 = "v0.0.0";
+        \\pub const ota = false;
+    ) });
+    unit.root_module.addCSourceFiles(.{ .files = &.{ "src/settings.c", "tests/worker_hooks.c" } });
+    tests.dependOn(&b.addRunArtifact(unit).step);
+    bins.dependOn(&b.addInstallBinFile(unit.getEmittedBin(), unit.name).step);
+
+    const drawing = [_][]const u8{ "src/paint.c", "src/calendar.c", "src/weather_icons.c", "src/tools.c", "src/qr.c", "src/terminal.c" };
+    const cases = [_]struct { name: []const u8, files: []const []const u8 }{
+        .{ .name = "app-state", .files = &.{"tests/app_state.c"} },
+        .{ .name = "calendar-render", .files = &([_][]const u8{"tests/calendar_render.c"} ++ drawing) },
+        .{ .name = "eips-timeout", .files = &([_][]const u8{ "tests/eips_timeout.c", "src/ui.c", "src/device.c" } ++ drawing) },
+    };
+    for (cases) |case| {
+        const module = b.createModule(.{ .target = target, .optimize = .ReleaseSafe, .link_libc = true });
+        module.addIncludePath(b.path("src"));
+        module.addCSourceFiles(.{
+            .files = case.files,
+            .flags = &.{ "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-ffunction-sections", "-fdata-sections" },
+        });
+        module.addCSourceFile(.{ .file = b.path("src/settings.c") });
+        const exe = b.addExecutable(.{ .name = case.name, .root_module = module });
+        exe.link_gc_sections = true;
+        tests.dependOn(&b.addRunArtifact(exe).step);
+        bins.dependOn(&b.addInstallArtifact(exe, .{}).step);
+    }
+    tests.dependOn(&b.addSystemCommand(&.{ "sh", "tests/boot.sh" }).step);
 }
 
 fn buildNumber(tag: []const u8) !u32 {

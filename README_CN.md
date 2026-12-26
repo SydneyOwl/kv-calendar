@@ -210,6 +210,10 @@ Device 显示 Wi-Fi 连接状态。Wi-Fi 由 Kindle 系统管理。
 
 天气图标取自 [QWeather Icons v1.8.0](https://github.com/qwd/Icons/releases/tag/v1.8.0)（[MIT 许可](licenses/LICENSE.QWeather-Icons)）。日出、日落和定位图标取自 [Bootstrap Icons v1.13.1](https://github.com/twbs/icons/releases/tag/v1.13.1)（[MIT 许可](licenses/LICENSE.Bootstrap-Icons)）。图标和许可随 `weather-icons.bin` 编入程序，构建和显示时都无需下载图标。只有重新生成图集时才需要按 [make-weather-icons.cjs](tools/make-weather-icons.cjs) 的说明准备 Node.js、Sharp 和两套图标的源文件。
 
+### 离线测试
+
+在 Linux 上用 Zig 0.15.2 运行 `zig build test`。测试使用临时目录和模拟刷屏程序，不需要连接 Kindle、图形界面或在线服务。超时测试会等待约 10 秒。其他系统可运行 `zig build test-bins`，在 Linux 上执行 `zig-out/bin/` 中的 `unit`、`app-state`、`calendar-render`、`eips-timeout` 和仓库中的 `sh tests/boot.sh`。
+
 ### Linux 桌面预览
 
 需要 X11 或 XWayland 会话，以及能通过 `pkg-config` 找到的 X11 和 libpng 开发库。在本目录执行以下命令。
