@@ -38,11 +38,30 @@ static void test_rollback(void)
     CHECK(unlink("kv-app") == 0 && unlink(OTA_BACKUP) == 0);
 }
 
+static void test_queue_navigation(void)
+{
+    struct app app = {
+        .view = {.page = KV_CALENDAR, .remote_ready = true},
+        .settings.remote = true, .displayed_queue = true,
+        .views = {.count = 2, .selected = "calendar", .ids = {"calendar", "sensor-AABBCCDDEEFF"}},
+        .next_fetch = 1234,
+    };
+    change_calendar_view(&app, 1);
+    CHECK(!strcmp(app.views.selected, "calendar") && app.next_fetch == 1234);
+    app.displayed_queue = false;
+    change_calendar_view(&app, 1);
+    CHECK(app.view.calendar_detail && app.next_fetch == 0);
+    app.displayed_queue = true;
+    change_calendar_view(&app, -1);
+    CHECK(!strcmp(app.views.selected, "sensor-AABBCCDDEEFF"));
+}
+
 int main(void)
 {
     char temp[] = "/tmp/kv-state.XXXXXX";
     CHECK(mkdtemp(temp) && chdir(temp) == 0);
     test_rollback();
+    test_queue_navigation();
     CHECK(chdir("/") == 0 && rmdir(temp) == 0);
     puts("App state tests passed");
     return 0;

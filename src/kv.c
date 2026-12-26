@@ -1470,7 +1470,7 @@ static void select_calendar_view(struct app *app, const char *id)
 
 static void change_calendar_view(struct app *app, int direction)
 {
-    if (app->view.page != KV_CALENDAR || !app->settings.remote ||
+    if (app->view.page != KV_CALENDAR || app->displayed_queue || !app->settings.remote ||
         !app->view.remote_ready || remote_error(&app->view))
         return;
     for (size_t i = 0; i < app->views.count; ++i) {
