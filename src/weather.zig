@@ -317,16 +317,35 @@ fn readCache(allocator: Allocator, source: [32]u8) !Cache {
     return cache;
 }
 
+// The single UI process owns this snapshot. Workers exec a separate copy.
+// Keep the parsed forecast, never the raw configuration or API key.
+var forecast_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+var forecast: ?Cache = null;
+
+export fn kv_weather_clear() void {
+    forecast = null;
+    _ = forecast_arena.reset(.free_all);
+}
+
+fn loadForecast() !Cache {
+    var temporary = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer temporary.deinit();
+    const cfg = try config.read(temporary.allocator());
+    const options = cfg.weather orelse return error.NotConfigured;
+    errdefer kv_weather_clear();
+    const cache = try readCache(forecast_arena.allocator(), options.identity());
+    if (cache.current == null or cache.updated_at <= 0) return error.NoObservation;
+    return cache;
+}
+
 export fn kv_weather_read(out: *Weather) bool {
     out.* = std.mem.zeroes(Weather);
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    const cfg = config.read(allocator) catch return false;
-    const options = cfg.weather orelse return false;
-    const cache = readCache(allocator, options.identity()) catch return false;
-    if (cache.current == null or cache.updated_at <= 0) return false;
-    out.* = cache.render(std.time.timestamp()) catch return false;
+    if (forecast == null) forecast = loadForecast() catch return false;
+    // Time still advances between network updates, including local midnight.
+    out.* = forecast.?.render(std.time.timestamp()) catch {
+        kv_weather_clear();
+        return false;
+    };
     return true;
 }
 
@@ -444,6 +463,36 @@ fn refresh(comptime loadCertificates: anytype) !c_int {
 
 pub fn download(comptime loadCertificates: anytype) c_int {
     return refresh(loadCertificates) catch 1;
+}
+
+test "retained forecast is invalidated on source change and recovers from missing data" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var cwd = try std.fs.cwd().openDir(".", .{});
+    defer cwd.close();
+    try tmp.dir.setAsCwd();
+    defer cwd.setAsCwd() catch unreachable;
+    defer kv_weather_clear();
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try tmp.dir.writeFile(.{ .sub_path = "calendar.conf", .data = "api_host=example.org\napi_key=test\nlocation=0,0\n" });
+    const source = (try config.read(a)).weather.?.identity();
+    var cache: Cache = .{ .source = source };
+    try cache.apply(a, .current,
+        \\{"metadata":{},"temperature":{"value":22},"feelsLike":{"value":22},"condition":{"code":100,"text":"Sunny"},
+        \\"humidity":0.4,"wind":{"direction":{"compass":"S"},"speed":{"value":2}}}
+    , std.time.timestamp());
+    const bytes = try std.json.Stringify.valueAlloc(a, cache, .{});
+    var out: Weather = undefined;
+    try std.testing.expect(!kv_weather_read(&out));
+    try tmp.dir.writeFile(.{ .sub_path = cache_path, .data = bytes });
+    try std.testing.expect(kv_weather_read(&out) and out.temp == 22);
+    try tmp.dir.writeFile(.{ .sub_path = "calendar.conf", .data = "api_host=example.org\napi_key=test\nlocation=1,1\n" });
+    try std.testing.expect(kv_weather_read(&out) and out.temp == 22);
+    kv_weather_clear();
+    try std.testing.expect(!kv_weather_read(&out) and out.updated_at == 0);
 }
 
 test "weather HTTP failures have specific reasons and preserve authentication handling" {

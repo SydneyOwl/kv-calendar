@@ -26,7 +26,9 @@ int kv_download_weather(void);
 void kv_weather_log_start(const char *endpoint);
 void kv_weather_log_status(int http);
 void kv_weather_log_end(const char *error);
-/* False and cleared output if no matching cached observation exists. */
+/* Drop the parsed forecast after a source change or cache replacement. */
+void kv_weather_clear(void);
+/* Recompute rolling rain, day and freshness from the retained forecast. */
 bool kv_weather_read(struct kv_weather *out);
 bool kv_weather_usage_read(uint32_t month, uint32_t *attempts);
 

@@ -156,6 +156,7 @@ struct app {
     struct kv_device_info device;
     struct kv_settings settings;
     struct kv_weather weather;
+    struct stat weather_config, weather_data;
     struct kv_auth auth;
     struct kv_terminal terminal;
     enum kv_action pending;
@@ -886,12 +887,29 @@ static void cancel_fetch(struct app *app)
     app->next_fetch = 0;
 }
 
-static void load_weather(struct app *app)
+static bool same_file_version(const struct stat *a, const struct stat *b)
 {
-    if (app->settings.weather && app->view.weather_ready)
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size &&
+           a->st_mtim.tv_sec == b->st_mtim.tv_sec && a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
+           a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+}
+
+static void load_weather(struct app *app, bool force)
+{
+    struct stat config, data;
+    if (app->settings.weather && app->view.weather_ready &&
+        stat("calendar.conf", &config) == 0 && S_ISREG(config.st_mode) &&
+        stat("weather.dat", &data) == 0 && S_ISREG(data.st_mode)) {
+        if (force || !same_file_version(&config, &app->weather_config) ||
+            !same_file_version(&data, &app->weather_data))
+            kv_weather_clear();
+        app->weather_config = config;
+        app->weather_data = data;
         (void)kv_weather_read(&app->weather);
-    else
+    } else {
+        kv_weather_clear();
         app->weather = (struct kv_weather){0};
+    }
     if (!app->weather.updated_at)
         app->view.sources_open = false;
 }
@@ -950,9 +968,12 @@ static void activate_source(struct app *app, unsigned flags)
     app->last_sync[0] = '\0';
     app->dirty = true;
     if (!app->settings.remote) {
-        load_weather(app);
+        load_weather(app, true);
         load_weather_usage(app);
-    } else if (app->view.remote_ready) {
+    } else {
+        kv_weather_clear();
+        if (!app->view.remote_ready)
+            return;
         app->view.remote_ready = kv_prepare_cache();
         if (app->view.remote_ready) {
             load_views(&app->views);
@@ -968,7 +989,7 @@ static void finish_weather(struct app *app, int result)
     bool usage_error_changed = (app->view.weather_error == KV_WEATHER_USAGE_ERROR) !=
                                (result == KV_WEATHER_USAGE_ERROR);
     app->view.weather_error = result;
-    load_weather(app);
+    load_weather(app, true);
     if (app->next_fetch)
         app->next_fetch = now_ms() + app->settings.weather_minutes * 60000LL;
     load_weather_usage(app);
@@ -1446,7 +1467,7 @@ static void change_page(struct app *app, enum kv_page page)
         app->next_minute = 0;
     } else if (page == KV_DEVICE) {
         if (!app->settings.remote)
-            load_weather(app);
+            load_weather(app, false);
         if (!refresh_info(app))
             app->view.message = "DEVICE INFORMATION UNAVAILABLE";
     }
@@ -2465,7 +2486,7 @@ static void update_clock(struct app *app, int64_t now)
         snprintf(app->device.battery, sizeof(app->device.battery), "%d", level);
     if (app->settings.weather && app->view.weather_ready) {
         struct kv_weather old = app->weather;
-        load_weather(app);
+        load_weather(app, false);
         if (memcmp(&old, &app->weather, sizeof(old)) != 0)
             app->partial_updates |= KV_UPDATE_LOCAL;
     }
