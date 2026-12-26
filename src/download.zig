@@ -557,8 +557,30 @@ const DownloadInfo = struct {
 };
 
 fn headerUnixExpiry(value: []const u8) ?i64 {
-    const seconds = std.fmt.parseInt(i64, std.mem.trim(u8, value, " \t"), 10) catch return null;
-    return if (seconds > 0) seconds else null;
+    const text = std.mem.trim(u8, value, " \t");
+    for (text) |c| if (!std.ascii.isDigit(c)) return null;
+    const seconds = std.fmt.parseInt(i64, text, 10) catch return null;
+    return if (seconds > 0 and seconds <= 253402300799) seconds else null;
+}
+
+fn queueExpiry(response: DownloadInfo, now: i64) !?i64 {
+    if (!std.ascii.eqlIgnoreCase(response.source, "queue")) return null;
+    const expiry = response.expires_at orelse return error.QueueExpiryRequired;
+    if (expiry <= now) return error.QueueExpired;
+    return expiry;
+}
+
+test "queue images always need a valid future expiry before choosing a cache path" {
+    var response: DownloadInfo = .{ .source = "queue", .expires_at = null, .views_header = null, .size = 1 };
+    try std.testing.expectError(error.QueueExpiryRequired, queueExpiry(response, 100));
+    for ([_][]const u8{ "", "0", "-1", "1_000", "9223372036854775807" }) |value|
+        try std.testing.expect(headerUnixExpiry(value) == null);
+    response.expires_at = headerUnixExpiry("100");
+    try std.testing.expectError(error.QueueExpired, queueExpiry(response, 100));
+    response.source = "QUEUE";
+    try std.testing.expect((try queueExpiry(response, 99)).? == 100);
+    response.source = "cache";
+    try std.testing.expect(try queueExpiry(response, 99) == null);
 }
 
 fn downloadView(allocator: Allocator, config: Config, dir: std.fs.Dir, view: ?[]const u8, battery: []const u8, charge: []const u8) !void {
@@ -572,10 +594,7 @@ fn downloadView(allocator: Allocator, config: Config, dir: std.fs.Dir, view: ?[]
         defer image.close();
         const response = try requestAndSave(allocator, config, uri, image);
         try checkImage(image, response.size);
-        if (std.mem.eql(u8, response.source, "queue")) {
-            queue_expiry = response.expires_at;
-            if (queue_expiry == null and view != null) return error.QueueExpiryRequired;
-        }
+        queue_expiry = try queueExpiry(response, try unixSeconds());
         final_path = if (queue_expiry != null) queue_path else try viewCachePath(allocator, view orelse calendarViewSlice());
         const different = !try matchesCachePath(dir, final_path, image, response.size);
         if (different) try image.sync();

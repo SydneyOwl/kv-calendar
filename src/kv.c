@@ -382,7 +382,7 @@ static void close_weather_progress(struct app *app, const char *error)
 static int64_t queue_deadline(int64_t expires)
 {
     time_t now = time(NULL);
-    if (expires <= 0 || (int64_t)now >= expires)
+    if (expires <= 0 || expires > 253402300799LL || now < 0 || (int64_t)now >= expires)
         return 0;
     int64_t remaining = (expires - (int64_t)now) * 1000;
     if (remaining <= 0)
@@ -683,6 +683,8 @@ static void cleanup_fetch(pid_t child)
     snprintf(path, sizeof(path), ".calendar.%ld.sync", (long)child);
     (void)unlink(path);
     snprintf(path, sizeof(path), ".calendar.%ld.views", (long)child);
+    (void)unlink(path);
+    snprintf(path, sizeof(path), ".calendar.%ld.queue.expires", (long)child);
     (void)unlink(path);
 }
 
