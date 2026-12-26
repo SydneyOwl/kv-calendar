@@ -72,6 +72,8 @@ X-Display-Views: calendar,sensor-AABBCCDDEEFF,sensor-001122334455
 
 Kindle 会保存这个列表，按此顺序用 PagePress 侧键循环翻页。服务端收到相应的 `view` 时返回对应 PNG。省略响应头会保留上一次的列表。要把列表恢复为只有首页，明确返回 `X-Display-Views: calendar`。
 
+传感器图表缓存上限为 64 MiB，首页和临时插播图单独保存。列表更新后，客户端会清理已移除的图表。超过上限时优先清理修改时间最早的图表，保留本次请求的图表。再次打开没有缓存的图表时需要联网。
+
 ## `sensor_links=1` 和点击区域
 
 `sensor_links=1` 表示客户端请求的是**可携带点击区域的首页**。例如，服务端可以在首页画一行「客厅温度」，把那一行的矩形区域标记为 `sensor-AABBCCDDEEFF`。用户点这一行后，Kindle 向同一个接口发送 `view=sensor-AABBCCDDEEFF`，服务器返回客厅的图表 PNG。
@@ -116,3 +118,5 @@ Path("calendar-linked.png").write_bytes(png[:33] + kvht + png[33:])
 ## 可选临时图片
 
 要临时插播一张照片或通知，返回普通 PNG，并加上 `X-Display-Source: queue` 和 `X-Display-Expires-Unix`，后者为到期时刻的 Unix 秒数。图片会暂时覆盖当前页面，到期后恢复原来的视图。临时图片仅用于展示，回到首页时可再次使用点击区域。
+
+客户端会拒绝缺少到期时间、时间格式无效或已经过期的插播图。插播期间普通侧键翻页无效。

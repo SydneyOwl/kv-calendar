@@ -74,6 +74,8 @@ X-Display-Views: calendar,sensor-AABBCCDDEEFF,sensor-001122334455
 
 The Kindle saves the list and cycles through the pages in that order when you press the PagePress buttons. Return the matching PNG when the server receives a `view` parameter. Omitting this response header keeps the previous list. To reset it to the home screen only, return `X-Display-Views: calendar`.
 
+The sensor chart cache has a 64 MiB budget. Home and temporary images are stored separately. The client removes retired charts when the list changes and evicts the oldest modified charts first when over budget, preserving the requested chart. Opening an uncached chart requires a connection.
+
 ## `sensor_links=1` and tappable regions
 
 `sensor_links=1` tells the server that the Kindle is requesting a **home image that can carry tap targets**. For example, you can draw a “Living room temperature” row on the home image and assign its rectangle the ID `sensor-AABBCCDDEEFF`. When the user taps that row, the Kindle requests the same endpoint with `view=sensor-AABBCCDDEEFF`, and the server returns the living room chart as a PNG.
@@ -118,3 +120,5 @@ Use the query parameters to choose which image to return.
 ## Optional temporary images
 
 To display a photo or notice temporarily, return a regular PNG with `X-Display-Source: queue` and `X-Display-Expires-Unix`. Set the expiration to a Unix timestamp in seconds. The Kindle displays the temporary image over the current page and restores the previous view when it expires. Temporary images are display-only. Tap targets are available again when the home image returns.
+
+The client rejects temporary images with missing, invalid or expired timestamps. Ordinary PagePress turns are ignored while a temporary image is displayed.

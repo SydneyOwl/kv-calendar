@@ -15,6 +15,7 @@ export fn kv_app_version() [*:0]const u8 {
 }
 
 const max_image_size = 8 * 1024 * 1024;
+const chart_budget = 64 * 1024 * 1024;
 const max_ca_file_size = 2 * 1024 * 1024;
 pub const max_views = 64;
 pub const view_id_size = 7 + 12;
@@ -97,6 +98,48 @@ fn checkSource(config: Config) !void {
     if (!sourceMatches(config) or !kv_cache_current()) return error.SourceChanged;
 }
 
+const chart_name_len = "calendar.".len + view_id_size + ".png".len;
+
+fn chartId(name: []const u8) ?[view_id_size]u8 {
+    if (name.len != chart_name_len or !std.mem.startsWith(u8, name, "calendar.") or
+        !std.mem.endsWith(u8, name, ".png")) return null;
+    return normalizeViewId(name["calendar.".len..][0..view_id_size]);
+}
+
+// Keep the selected chart even when the server returns an unchanged image.
+// Bound metadata too, including when upgrading from an unbounded cache.
+fn trimCharts(base: std.fs.Dir, selected: ?[]const u8, budget: u64) !void {
+    const Chart = struct { name: [chart_name_len]u8, size: u64, mtime: i128 };
+    var entries: [max_views]Chart = undefined;
+    var count: usize = 0;
+    var bytes: u64 = 0;
+    var dir = try base.openDir(".", .{ .iterate = true });
+    defer dir.close();
+    var it = dir.iterate();
+    while (try it.next()) |entry| {
+        const id = chartId(entry.name) orelse continue;
+        // Use libc fstatat because the Voyage kernel predates statx.
+        const st = try std.posix.fstatat(dir.fd, entry.name, std.posix.AT.SYMLINK_NOFOLLOW);
+        const info = std.fs.File.Stat.fromPosix(st);
+        if (info.kind != .file) continue;
+        bytes += info.size;
+        if (selected == null or !std.mem.eql(u8, selected.?, &id)) {
+            entries[count] = .{ .name = entry.name[0..chart_name_len].*, .size = info.size, .mtime = info.mtime };
+            count += 1;
+        }
+        while (count > 0 and (bytes > budget or count == entries.len)) {
+            var oldest: usize = 0;
+            for (entries[0..count], 0..) |item, i| {
+                if (item.mtime < entries[oldest].mtime) oldest = i;
+            }
+            try storage.removeIfPresent(dir, &entries[oldest].name);
+            bytes -= entries[oldest].size;
+            count -= 1;
+            entries[oldest] = entries[count];
+        }
+    }
+}
+
 // All these names are shared with the C renderer. Publish the new identity
 // last, so interruption or an unreadable file cannot relabel an old image.
 fn resetCache(config: Config) !void {
@@ -106,13 +149,7 @@ fn resetCache(config: Config) !void {
         try storage.removeIfPresent(dir, path);
     var iterator = dir.iterate();
     while (try iterator.next()) |entry| {
-        const name = entry.name;
-        const prefix = "calendar.";
-        const suffix = ".png";
-        if (name.len != prefix.len + view_id_size + suffix.len or
-            !std.mem.startsWith(u8, name, prefix) or !std.mem.endsWith(u8, name, suffix)) continue;
-        if (normalizeViewId(name[prefix.len..][0..view_id_size]) != null)
-            try storage.removeIfPresent(dir, name);
+        if (chartId(entry.name) != null) try storage.removeIfPresent(dir, entry.name);
     }
     try storage.replace(source_path, ".calendar.source.tmp", &config.identity());
 }
@@ -123,6 +160,8 @@ export fn kv_prepare_cache() bool {
     const cfg = config_file.read(arena.allocator()) catch return false;
     const remote = cfg.remote orelse return false;
     if (!sourceMatches(remote)) resetCache(remote) catch return false;
+    trimCharts(std.fs.cwd(), null, chart_budget) catch |err|
+        std.log.warn("chart cache cleanup failed: {s}", .{@errorName(err)});
     return true;
 }
 
@@ -401,7 +440,7 @@ fn printViews(allocator: Allocator, views: *const ViewList) ![]const u8 {
     return output.toOwnedSlice();
 }
 
-fn saveViews(dir: std.fs.Dir, views: *const ViewList) !void {
+fn saveViews(dir: std.fs.Dir, views: *const ViewList, selected: ?[]const u8) !void {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -409,8 +448,10 @@ fn saveViews(dir: std.fs.Dir, views: *const ViewList) !void {
     // readFileAlloc asks statx for the size on Linux, so on the Voyage it
     // would fail this comparison and rewrite unchanged views on every sync.
     var buffer: [max_views_header_size + 1]u8 = undefined;
+    var previous: ?ViewList = null;
     if (dir.readFile(views_path, &buffer)) |current| {
         if (std.mem.eql(u8, current, text)) return;
+        previous = parseSavedViews(current) catch null;
     } else |_| {}
 
     var name_buffer: [48]u8 = undefined;
@@ -423,13 +464,25 @@ fn saveViews(dir: std.fs.Dir, views: *const ViewList) !void {
         try file.sync();
     }
     try dir.rename(temporary, views_path);
+    // Only remove IDs explicitly retired by a valid replacement list.
+    // PNG hit targets can reference charts outside either list.
+    if (previous) |*old| {
+        retired: for (old.items[1..old.count]) |*item| {
+            const id = item.idSlice();
+            if (selected != null and std.mem.eql(u8, selected.?, id)) continue;
+            for (views.items[0..views.count]) |*current| {
+                if (std.mem.eql(u8, current.idSlice(), id)) continue :retired;
+            }
+            try storage.removeIfPresent(dir, try viewCachePath(allocator, id));
+        }
+    }
 }
 
-fn updateImageViews(dir: std.fs.Dir, views_header: ?[]const u8) !void {
+fn updateImageViews(dir: std.fs.Dir, views_header: ?[]const u8, selected: ?[]const u8) !void {
     const value = views_header orelse return;
     if (std.mem.eql(u8, value, "unavailable")) return;
     const views = try parseViewsHeader(value);
-    return saveViews(dir, &views);
+    return saveViews(dir, &views, selected);
 }
 
 fn checkImage(file: std.fs.File, size: usize) !void {
@@ -599,7 +652,7 @@ fn downloadView(allocator: Allocator, config: Config, dir: std.fs.Dir, view: ?[]
         const different = !try matchesCachePath(dir, final_path, image, response.size);
         if (different) try image.sync();
         try checkSource(config);
-        updateImageViews(dir, response.views_header) catch |err|
+        updateImageViews(dir, response.views_header, view) catch |err|
             std.log.warn("calendar views refresh failed: {s}", .{@errorName(err)});
         break :blk different;
     };
@@ -613,6 +666,8 @@ fn downloadView(allocator: Allocator, config: Config, dir: std.fs.Dir, view: ?[]
     } else {
         if (changed) try dir.rename(temporary, final_path);
         clearQueue(dir);
+        if (changed and view != null) trimCharts(dir, view, chart_budget) catch |err|
+            std.log.warn("chart cache cleanup failed: {s}", .{@errorName(err)});
     }
 }
 
@@ -649,25 +704,45 @@ fn syncCalendar(view: []const u8, battery: []const u8, charge: []const u8) !bool
     return fell_back;
 }
 
+test "chart budget protects selected chart and unrelated files" {
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const selected = "calendar.sensor-000000000001.png";
+    const other = "calendar.sensor-000000000002.png";
+    const unrelated = "calendar.sensor-ZZZZZZZZZZZZ.png";
+    for ([_][]const u8{ selected, other, calendar_path, queue_path, unrelated }) |name|
+        try temp.dir.writeFile(.{ .sub_path = name, .data = "1234" });
+    try trimCharts(temp.dir, "sensor-000000000001", 4);
+    for ([_][]const u8{ selected, calendar_path, queue_path, unrelated }) |name|
+        try temp.dir.access(name, .{});
+    try std.testing.expectError(error.FileNotFound, temp.dir.access(other, .{}));
+}
+
 test "inline view lists replace the cache only when valid and different" {
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
     const allocator = std.testing.allocator;
     const header = "calendar,sensor-aabbccddeeff,sensor-001122334455";
-    try updateImageViews(temp.dir, header);
+    try updateImageViews(temp.dir, header, null);
     const first = try temp.dir.statFile(views_path);
 
-    try updateImageViews(temp.dir, header);
-    try updateImageViews(temp.dir, "unavailable");
-    try updateImageViews(temp.dir, null);
-    try std.testing.expectError(error.DuplicateView, updateImageViews(temp.dir, "calendar,calendar"));
+    try updateImageViews(temp.dir, header, null);
+    try updateImageViews(temp.dir, "unavailable", null);
+    try updateImageViews(temp.dir, null, null);
+    try std.testing.expectError(error.DuplicateView, updateImageViews(temp.dir, "calendar,calendar", null));
     const retained = try temp.dir.statFile(views_path);
     try std.testing.expectEqual(first.inode, retained.inode);
     const cached = try temp.dir.readFileAlloc(allocator, views_path, max_views_header_size);
     defer allocator.free(cached);
     try std.testing.expectEqualStrings("3\ncalendar\nsensor-AABBCCDDEEFF\nsensor-001122334455\n", cached);
 
-    try updateImageViews(temp.dir, "calendar");
+    const retired = "calendar.sensor-AABBCCDDEEFF.png";
+    const selected = "calendar.sensor-001122334455.png";
+    try temp.dir.writeFile(.{ .sub_path = retired, .data = "old" });
+    try temp.dir.writeFile(.{ .sub_path = selected, .data = "current" });
+    try updateImageViews(temp.dir, "calendar", "sensor-001122334455");
+    try std.testing.expectError(error.FileNotFound, temp.dir.access(retired, .{}));
+    try temp.dir.access(selected, .{});
     const home = try temp.dir.readFileAlloc(allocator, views_path, max_views_header_size);
     defer allocator.free(home);
     try std.testing.expectEqualStrings("1\ncalendar\n", home);
