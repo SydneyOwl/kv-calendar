@@ -31,5 +31,7 @@ bool kv_set_device_level(enum kv_setting setting, int value, struct kv_settings 
                          int *current_level);
 void kv_read_wifi(char *buffer, size_t size);
 pid_t kv_start_power_command(bool reboot);
+/* Kindle only. Returns 0 on success, -ETIMEDOUT on a stalled refresh, or -1. */
+int kv_run_eips(char *const args[]);
 
 #endif

@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -25,6 +26,8 @@
 #define FIRMWARE "/etc/prettyversion.txt"
 #define STORAGE_PATH "/mnt/us"
 #define LIPC_TIMEOUT_MS 1500
+#define EIPS_TIMEOUT_MS 10000
+#define EIPS_REAP_MS 250
 
 pid_t kv_start_power_command(bool reboot)
 {
@@ -85,6 +88,63 @@ static int64_t monotonic_ms(void)
     if (clock_gettime(CLOCK_MONOTONIC, &time) == -1)
         return -1;
     return (int64_t)time.tv_sec * 1000 + time.tv_nsec / 1000000;
+}
+
+/* SIGCHLD normally interrupts poll. Recheck periodically in case the signal
+ * arrived between waitpid and poll. Only reap our own display process. */
+static pid_t wait_eips(pid_t child, int *status, int64_t deadline)
+{
+    for (;;) {
+        pid_t result = waitpid(child, status, WNOHANG);
+        if (result == child || (result < 0 && errno == ECHILD))
+            return result;
+        int64_t now = monotonic_ms();
+        if (now < 0 || now >= deadline)
+            return 0;
+        int64_t remaining = deadline - now;
+        (void)poll(NULL, 0, remaining > 20 ? 20 : (int)remaining);
+    }
+}
+
+int kv_run_eips(char *const args[])
+{
+    /* A driver stuck in uninterruptible I/O can delay even SIGKILL. Don't
+     * block the UI or stack more eips processes behind the same driver. */
+    static pid_t pending;
+    if (pending > 0) {
+        pid_t result = waitpid(pending, NULL, WNOHANG);
+        if (result == 0 || (result < 0 && errno != ECHILD))
+            return -ETIMEDOUT;
+        pending = 0;
+    }
+
+    int64_t start = monotonic_ms();
+    if (start < 0)
+        return -1;
+    pid_t parent = getpid();
+    pid_t child = fork();
+    if (child == 0) {
+        if (setpgid(0, 0) == -1 ||
+            prctl(PR_SET_PDEATHSIG, (unsigned long)SIGKILL, 0UL, 0UL, 0UL) == -1 ||
+            getppid() != parent)
+            _exit(127);
+        execvp("eips", args);
+        _exit(127);
+    }
+    if (child < 0)
+        return -1;
+
+    int status;
+    pid_t result = wait_eips(child, &status, start + EIPS_TIMEOUT_MS);
+    if (result != 0)
+        return result == child && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+
+    if (kill(-child, SIGKILL) == -1)
+        (void)kill(child, SIGKILL);
+    if (wait_eips(child, NULL, monotonic_ms() + EIPS_REAP_MS) == 0)
+        pending = child;
+    fprintf(stderr, "kv-app: eips timed out after %d ms\n", EIPS_TIMEOUT_MS);
+    return -ETIMEDOUT;
 }
 
 static bool run_tool(char *const argv[], char *buffer, size_t size)

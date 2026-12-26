@@ -103,7 +103,9 @@ The [self-hosted remote calendar guide](docs/remote-calendar-en.md) shows how to
 
 Press `Ctrl+C` to exit a manual run. If Upstart is already running the calendar, stop that instance first.
 
-The Kindle app enables its watchdog by default. After a crash or unexpected exit, the watchdog restarts the app after five seconds. Repeated failures double the delay up to five minutes. Ten minutes of stable operation reset it to five seconds. A normal exit (`Ctrl+C` or `SIGTERM`) or an already running instance prevents a restart. Pass `--no-watchdog` to disable it. The app retries a failed screen refresh every five seconds and exits after ten consecutive failures.
+The Kindle app enables its watchdog by default. After a crash or unexpected exit, the watchdog restarts the app after five seconds. Repeated failures double the delay up to five minutes. Ten minutes of stable operation reset it to five seconds. A normal exit (`Ctrl+C` or `SIGTERM`) or an already running instance prevents a restart. Pass `--no-watchdog` to disable it.
+
+If a single `eips` call takes longer than 10 seconds, the app sends a kill signal to the display process group and treats the refresh as failed. A failed partial refresh triggers a full-page redraw. The app waits five seconds between failed full-page attempts and exits after ten consecutive failures so the watchdog can restart it when enabled.
 
 ## Deploy on a jailbroken Kindle
 

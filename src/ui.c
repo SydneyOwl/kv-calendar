@@ -6,6 +6,8 @@
 
 #ifdef KV_DESKTOP
 #include "desktop.h"
+#else
+#include "device.h"
 #endif
 
 #include <errno.h>
@@ -17,7 +19,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 enum {
@@ -1571,37 +1572,24 @@ static int show_png(const char *path, struct rect area, enum kv_refresh_mode mod
         args[count++] = y;
     }
     args[count] = NULL;
-    pid_t child = fork();
-    if (child == 0) {
-        execvp("eips", args);
-        _exit(127);
-    }
-    if (child < 0)
-        return -1;
-
-    int status;
-    pid_t result;
-    do {
-        result = waitpid(child, &status, 0);
-    } while (result < 0 && errno == EINTR);
-    return result == child && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+    return kv_run_eips(args);
 #endif
 }
 
-static bool show_calendar(const struct kv_view *view, struct kv_calendar_links *links)
+static int show_calendar(const struct kv_view *view, struct kv_calendar_links *links)
 {
     if (view->page != KV_CALENDAR || view->chart_loading || !view->calendar_path ||
         !*view->calendar_path)
-        return false;
+        return -1;
 
     int fd = links ? open(view->calendar_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) : -1;
     struct rect screen = {0, 0, KV_WIDTH, KV_HEIGHT};
-    bool shown = show_png(view->calendar_path, screen, view->refresh_mode, view->full_refresh) == 0;
+    int result = show_png(view->calendar_path, screen, view->refresh_mode, view->full_refresh);
     if (fd >= 0) {
         struct stat opened, current;
         // A sync worker may replace the path while eips opens it.
         FILE *file = NULL;
-        if (shown && fstat(fd, &opened) == 0 && S_ISREG(opened.st_mode) &&
+        if (result == 0 && fstat(fd, &opened) == 0 && S_ISREG(opened.st_mode) &&
             stat(view->calendar_path, &current) == 0 &&
             opened.st_dev == current.st_dev && opened.st_ino == current.st_ino)
             file = fdopen(fd, "rb");
@@ -1612,7 +1600,7 @@ static bool show_calendar(const struct kv_view *view, struct kv_calendar_links *
             close(fd);
         }
     }
-    return shown;
+    return result;
 }
 
 static char *create_clean_frame(bool black)
@@ -1813,7 +1801,11 @@ int kv_draw(struct kv_view *view, struct kv_calendar_links *links)
         links->count = 0;
     bool show_image = view->page == KV_CALENDAR && view->settings->remote && !remote_error(view) &&
                       !view->auth && !view->terminal && !view->chart_loading;
-    bool footer_only = show_image && show_calendar(view, links);
+    int image_result = show_image ? show_calendar(view, links) : -1;
+    /* A stalled display needs a retry, not a second eips call for a placeholder. */
+    if (image_result == -ETIMEDOUT)
+        return -1;
+    bool footer_only = image_result == 0;
     /* A file can exist but fail to decode. Keep Retry active on the placeholder
      * and retry drawing after the next sync, even for an unchanged image. */
     if (show_image && !footer_only)
