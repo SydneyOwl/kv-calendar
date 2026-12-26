@@ -73,6 +73,23 @@ static void test_backoff(void)
     CHECK(unlink("prefs.dat") == 0);
 }
 
+static void test_chart_refresh(void)
+{
+    struct app app = {
+        .view = {.page = KV_CALENDAR, .calendar_detail = true, .calendar_path = "chart.png"},
+        .fetcher = 42,
+    };
+    update_chart_loading(&app);
+    CHECK(!app.view.chart_loading && !app.dirty);
+    app.view.calendar_path = NULL;
+    update_chart_loading(&app);
+    CHECK(app.view.chart_loading && app.dirty);
+    app.view.calendar_path = "chart.png";
+    app.dirty = false;
+    update_chart_loading(&app);
+    CHECK(!app.view.chart_loading && app.dirty);
+}
+
 int main(void)
 {
     char temp[] = "/tmp/kv-state.XXXXXX";
@@ -80,6 +97,7 @@ int main(void)
     test_rollback();
     test_queue_navigation();
     test_backoff();
+    test_chart_refresh();
     CHECK(chdir("/") == 0 && rmdir(temp) == 0);
     puts("App state tests passed");
     return 0;

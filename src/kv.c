@@ -792,8 +792,9 @@ static void complete_fetch(struct app *app, bool ok, bool auth_failed, const cha
 
 static void update_chart_loading(struct app *app)
 {
-    /* A view switch requests an immediate fetch, or queues it behind the current worker. */
-    bool loading = app->view.calendar_detail && !app->displayed_queue && !remote_error(&app->view) &&
+    /* Keep a usable chart on screen during a background refresh. */
+    bool loading = app->view.calendar_detail && !app->view.calendar_path &&
+                   !app->displayed_queue && !remote_error(&app->view) &&
                    (app->fetcher > 0 || app->fetch_pending || app->next_fetch == 0);
     if (app->view.page == KV_CALENDAR && app->view.chart_loading != loading)
         app->dirty = true;
