@@ -36,9 +36,10 @@ test ! -e calls
 run pre
 run check
 grep -q '^stop lab126_gui' calls
+ln -sf /bin/sleep sleep
 RESULT=ok run post
-if grep -q '^start ' calls; then exit 1; fi
+if grep -q '^eips ' calls; then exit 1; fi
 RESULT=failed run post
-grep -q '^start x' calls
-grep -q '^start lab126_gui' calls
+grep -q '^eips 1 2 Calendar failed to start.*reboot' calls
+if grep -Eq '^start |preventScreenSaver 0' calls; then exit 1; fi
 echo 'Boot checks passed'

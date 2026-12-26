@@ -2406,16 +2406,21 @@ static int run_watchdog(const char *directory, char **argv)
                 fprintf(stderr, "kv-app: watchdog: app killed by signal %d\n", WTERMSIG(status));
             else
                 fprintf(stderr, "kv-app: watchdog: app exited with status %d\n", WEXITSTATUS(status));
-#ifdef KV_OTA
-            /* Never replace the executable while another UI owns the display. */
+            /* Upstart sees a running watchdog even when the UI cannot start. */
             int lock = acquire_display_lock(NULL);
             if (lock >= 0) {
+#ifdef KV_OTA
                 rolled_back = rollback_after_crash(&pending_build, &crashes);
-                close(lock);
                 if (rolled_back)
                     delay = WATCHDOG_MIN_DELAY;
-            }
 #endif
+                const char *job = getenv("UPSTART_JOB");
+                if (job && !strcmp(job, "kindle-calendar") && now_ms() - started < WATCHDOG_STABLE_MS) {
+                    char *args[] = {"eips", "1", "2", "Calendar failed. Retrying. Check files and reboot.", NULL};
+                    (void)kv_run_eips(args);
+                }
+                close(lock);
+            }
         } else {
             perror("kv-app: watchdog fork");
         }
