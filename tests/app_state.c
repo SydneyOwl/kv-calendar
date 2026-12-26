@@ -1,0 +1,49 @@
+/* Exercise the app's state transitions without opening any device or network.
+ * Compile with function sections and dead-code elimination (see build.zig). */
+#define KV_OTA 1
+#define main kv_app_main
+#include "../src/kv.c"
+#undef main
+
+#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "Failed: %s\n", #expr); exit(1); } } while (0)
+
+static void write_text(const char *path, const char *text)
+{
+    FILE *file = fopen(path, "w");
+    CHECK(file && fputs(text, file) >= 0 && fclose(file) == 0);
+}
+
+static void test_rollback(void)
+{
+    unsigned build = 0, failures = 0;
+    write_text("kv-app", "1\n");
+    CHECK(save_previous());
+    write_text("kv-app", "2\n");
+    write_text(OTA_PENDING, "2\n");
+    cleanup_ota();
+    CHECK(!rollback_after_crash(&build, &failures) && failures == 1);
+    CHECK(!rollback_after_crash(&build, &failures) && failures == 2);
+    CHECK(rollback_after_crash(&build, &failures));
+    CHECK(read_build_file("kv-app", &build) && build == 1);
+    CHECK(access(OTA_PENDING, F_OK) < 0 && errno == ENOENT);
+
+    CHECK(save_previous());
+    write_text("kv-app", "3\n");
+    write_text(OTA_PENDING, "3\n");
+    CHECK(!rollback_after_crash(&build, &failures));
+    CHECK(clear_pending_update());
+    for (int i = 0; i < 4; ++i)
+        CHECK(!rollback_after_crash(&build, &failures));
+    CHECK(read_build_file("kv-app", &build) && build == 3);
+    CHECK(unlink("kv-app") == 0 && unlink(OTA_BACKUP) == 0);
+}
+
+int main(void)
+{
+    char temp[] = "/tmp/kv-state.XXXXXX";
+    CHECK(mkdtemp(temp) && chdir(temp) == 0);
+    test_rollback();
+    CHECK(chdir("/") == 0 && rmdir(temp) == 0);
+    puts("App state tests passed");
+    return 0;
+}

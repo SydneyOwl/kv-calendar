@@ -50,6 +50,8 @@
 #define TRIAL_WORKER_ARG "--trial-worker"
 #define OTA_CANDIDATE ".kv-app.candidate"
 #define OTA_BACKUP "kv-app.previous"
+#define OTA_PENDING ".kv-app.pending"
+#define OTA_CRASH_LIMIT 3
 #ifdef KV_DESKTOP
 #define OTA_LATEST ".ota.desktop.latest"
 #else
@@ -187,6 +189,8 @@ struct app {
     char ota_version[40];
     pid_t ota_worker;
     int64_t ota_deadline;
+    int64_t confirm_update;
+    unsigned int trial_build;
     enum { OTA_CHECK, OTA_DOWNLOAD, OTA_TRIAL } ota_stage;
     int argc;
     char **argv;
@@ -1118,6 +1122,13 @@ static void start_ota_worker(struct app *app, const char *argument)
     bool downloading = strcmp(argument, DOWNLOAD_OTA_WORKER_ARG) == 0;
     if (downloading && !app->view.ota_available)
         return;
+#ifndef KV_DESKTOP
+    if (access(OTA_PENDING, F_OK) == 0 || errno != ENOENT) {
+        app->view.ota_message = "WAIT FOR UPDATE CONFIRMATION";
+        app->dirty = true;
+        return;
+    }
+#endif
     if (app->fetcher > 0) {
         app->view.ota_message = "WAIT FOR SYNC";
         app->dirty = true;
@@ -1197,9 +1208,16 @@ static bool save_previous(void)
     return saved;
 }
 
+static bool clear_pending_update(void)
+{
+    return (unlink(OTA_PENDING) == 0 || errno == ENOENT) && sync_directory();
+}
+
 static bool restore_previous(void)
 {
-    return rename(OTA_BACKUP, "kv-app") == 0 && sync_directory();
+    if (rename(OTA_BACKUP, "kv-app") != 0 || !sync_directory())
+        return false;
+    return clear_pending_update();
 }
 
 static void exec_installed(char **argv)
@@ -1218,8 +1236,14 @@ static void exec_installed(char **argv)
 
 static const char *install_candidate(struct app *app)
 {
-    if (!save_previous() || rename(OTA_CANDIDATE, "kv-app") != 0)
+    /* Keep the checked build number across exec, crashes and power loss.
+     * Until confirmation a second update must not overwrite the backup. */
+    if (!save_previous() || rename(OTA_LATEST, OTA_PENDING) != 0)
         return "UPDATE COULD NOT BE INSTALLED";
+    if (!sync_directory() || rename(OTA_CANDIDATE, "kv-app") != 0) {
+        (void)clear_pending_update();
+        return "UPDATE COULD NOT BE INSTALLED";
+    }
     /* The backup is durable before replacing the executable in one rename. */
     if (sync_directory()) {
         cleanup_ota();
@@ -1229,9 +1253,9 @@ static const char *install_candidate(struct app *app)
 }
 #endif
 
-static bool read_expected_build(unsigned int *build)
+static bool read_build_file(const char *path, unsigned int *build)
 {
-    int fd = open(OTA_LATEST, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd == -1)
         return false;
     char text[16];
@@ -1305,13 +1329,14 @@ static void finish_ota_worker(struct app *app)
     unsigned int build;
 #ifndef KV_DESKTOP
     if (app->ota_stage == OTA_TRIAL) {
-        if (code == 0 && !interrupted)
+        if (code == 0 && !interrupted && read_build_file(OTA_LATEST, &build) &&
+            build == app->trial_build)
             app->view.ota_message = install_candidate(app);
         else
             app->view.ota_message = timed_out ? "UPDATE TRIAL TIMED OUT" : "UPDATE TRIAL FAILED";
     } else
 #endif
-    if (code == 0 && read_expected_build(&build)) {
+    if (code == 0 && read_build_file(OTA_LATEST, &build)) {
         if (app->ota_stage == OTA_CHECK) {
             snprintf(app->ota_version, sizeof(app->ota_version), "UPDATE V%u.%u.%u AVAILABLE",
                      build / 1000000, (build / 1000) % 1000, build % 1000);
@@ -1322,6 +1347,7 @@ static void finish_ota_worker(struct app *app)
 #ifdef KV_DESKTOP
         app->view.ota_message = "VERIFIED. SAVED IN DIST.";
 #else
+        app->trial_build = build;
         app->ota_worker = launch_candidate(app, build);
         if (app->ota_worker > 0) {
             app->ota_stage = OTA_TRIAL;
@@ -2292,6 +2318,32 @@ static void finish_power_command(struct app *app)
 static volatile pid_t watchdog_child;
 static volatile sig_atomic_t watchdog_signal;
 
+#ifdef KV_OTA
+/* The supervisor may still be the old binary after the UI execs an update.
+ * The durable marker, not the supervisor's own build, identifies the trial. */
+static bool rollback_after_crash(unsigned int *build, unsigned *failures)
+{
+    unsigned int pending;
+    if (!read_build_file(OTA_PENDING, &pending)) {
+        *failures = 0;
+        return false;
+    }
+    if (*build != pending) {
+        *build = pending;
+        *failures = 0;
+    }
+    if (++*failures < OTA_CRASH_LIMIT)
+        return false;
+    if (!restore_previous()) {
+        fprintf(stderr, "kv-app: watchdog: could not roll back build %u\n", pending);
+        return false;
+    }
+    fprintf(stderr, "kv-app: watchdog: rolled back build %u\n", pending);
+    *failures = 0;
+    return true;
+}
+#endif
+
 static void watchdog_stop(int sig)
 {
     int saved_errno = errno;
@@ -2316,10 +2368,18 @@ static int run_watchdog(const char *directory, char **argv)
         return 1;
     }
     int delay = WATCHDOG_MIN_DELAY;
+#ifdef KV_OTA
+    unsigned int pending_build = 0, crashes = 0;
+    bool rolled_back = false;
+#endif
     while (!watchdog_signal) {
         int64_t started = now_ms();
         pid_t child = fork();
         if (child == 0) {
+#ifdef KV_OTA
+            if (rolled_back)
+                (void)setenv(ROLLBACK_ENV, "1", 1);
+#endif
             if (setenv(SUPERVISED_ENV, "1", 1) == 0) {
                 execv("./kv-app", argv);
                 execv("/proc/self/exe", argv);
@@ -2342,6 +2402,16 @@ static int run_watchdog(const char *directory, char **argv)
                 fprintf(stderr, "kv-app: watchdog: app killed by signal %d\n", WTERMSIG(status));
             else
                 fprintf(stderr, "kv-app: watchdog: app exited with status %d\n", WEXITSTATUS(status));
+#ifdef KV_OTA
+            /* Never replace the executable while another UI owns the display. */
+            int lock = acquire_display_lock(NULL);
+            if (lock >= 0) {
+                rolled_back = rollback_after_crash(&pending_build, &crashes);
+                close(lock);
+                if (rolled_back)
+                    delay = WATCHDOG_MIN_DELAY;
+            }
+#endif
         } else {
             perror("kv-app: watchdog fork");
         }
@@ -2434,7 +2504,7 @@ int main(int argc, char **argv)
     }
     bool resumed = lock_text != NULL;
 #ifdef KV_OTA
-    bool rolled_back = resumed && getenv(ROLLBACK_ENV) != NULL;
+    bool rolled_back = getenv(ROLLBACK_ENV) != NULL;
 #endif
 #ifdef KV_DESKTOP
     const bool supervised = false;
@@ -2523,6 +2593,15 @@ int main(int argc, char **argv)
 #endif
     };
     app.next_full_refresh = next_full_refresh(&app);
+#if defined(KV_OTA) && !defined(KV_DESKTOP)
+    unsigned int pending;
+    if (!trial && read_build_file(OTA_PENDING, &pending)) {
+        if (pending == kv_app_build())
+            app.confirm_update = -1; /* Start the timer on the first successful draw. */
+        else
+            (void)clear_pending_update(); /* Interrupted install or manual replacement. */
+    }
+#endif
     activate_source(&app, flags);
     if (!kv_enable_device(&app.settings)) {
         fprintf(stderr, "kv-app: could not initialize PagePress or restore settings\n");
@@ -2627,6 +2706,10 @@ int main(int argc, char **argv)
                 app.ghosted = true;
             }
             resumed = false;
+#if defined(KV_OTA) && !defined(KV_DESKTOP)
+            if (app.confirm_update < 0)
+                app.confirm_update = now_ms() + WATCHDOG_STABLE_MS;
+#endif
             app.dirty = false;
             app.tool_updates = 0;
             app.partial_updates = 0;
@@ -2652,6 +2735,12 @@ int main(int argc, char **argv)
 #endif
                            !app.view.power_busy && can_fetch(&app) ? app.next_fetch : 0;
         earlier(&deadline, app.queue_expires);
+#if defined(KV_OTA) && !defined(KV_DESKTOP)
+        if (app.confirm_update > 0 && now >= app.confirm_update) {
+            app.confirm_update = clear_pending_update() ? 0 : now + 60000;
+        }
+        earlier(&deadline, app.confirm_update);
+#endif
         earlier(&deadline, app.clean_deadline);
 #ifndef KV_DESKTOP
         earlier(&deadline, app.pagepress.deadline);

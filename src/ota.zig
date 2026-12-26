@@ -262,6 +262,7 @@ fn writeLatestBuild(build: u32) !void {
     {
         defer file.close();
         try file.writeAll(text);
+        try file.sync();
     }
     try dir.rename(temporary, latest_path);
 }
